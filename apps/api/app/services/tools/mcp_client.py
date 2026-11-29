@@ -81,8 +81,12 @@ async def call_mcp_tool(tool: AgentTool, tool_name: str, args: dict) -> tuple[st
         return f"Error: MCP call failed ({type(exc).__name__})", True
 
     parts = [block.text for block in result.content if getattr(block, "type", "") == "text"]
-    text = "\n".join(parts).strip() or "(empty result)"
-    return text, bool(result.isError)
+    text = "\n".join(parts).strip()
+    if not text:
+        structured = getattr(result, "structuredContent", None)
+        if structured is not None:
+            text = json.dumps(structured, ensure_ascii=False)
+    return text or "(empty result)", bool(result.isError)
 
 
 def _flatten_exceptions(exc: BaseException) -> list[BaseException]:
