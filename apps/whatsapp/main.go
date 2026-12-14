@@ -164,6 +164,10 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Before any client exists: no session restores or pairs until the version
+	// it announces is settled.
+	refreshClientVersion(ctx)
+
 	api := newBackendClient(backendURL, token)
 	channels := newManager(api, container, log)
 
