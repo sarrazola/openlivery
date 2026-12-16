@@ -11,6 +11,7 @@ from app.models import AgentTool
 from app.routers import agent_tools as agent_tools_router
 from app.security import encrypt_secret
 from app.services import ai as ai_module
+from app.services import outbound_url
 from app.services.tool_files import extract_tool_files
 from app.services.tools import http_exec as http_exec_module
 from app.services.tools.loop import MAX_TOOL_ITERATIONS, tool_loop
@@ -437,13 +438,13 @@ def test_ssrf_guard(monkeypatch):
     def fake_getaddrinfo(_host, _port):
         return [(2, 1, 6, "", ("169.254.169.254", 0))]
 
-    monkeypatch.setattr(http_exec_module.socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(outbound_url.socket, "getaddrinfo", fake_getaddrinfo)
     result, is_error, _files = asyncio.run(http_exec_module.execute_http_tool(row, {"order_id": "1"}))
     assert is_error and "private or reserved" in result
 
     # Self-hosted opt-out lets the request through.
-    settings = http_exec_module.get_settings().model_copy(update={"tools_allow_private_urls": True})
-    monkeypatch.setattr(http_exec_module, "get_settings", lambda: settings)
+    settings = outbound_url.get_settings().model_copy(update={"tools_allow_private_urls": True})
+    monkeypatch.setattr(outbound_url, "get_settings", lambda: settings)
     _patch_httpx(monkeypatch, http_exec_module, _FakeToolEndpoint({}))
     result, is_error, _files = asyncio.run(http_exec_module.execute_http_tool(row, {"order_id": "1"}))
     assert not is_error

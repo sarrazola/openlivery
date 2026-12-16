@@ -1,9 +1,10 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { Check, ChevronDown, ChevronRight, Copy, KeyRound, LoaderCircle, Pencil, Plus, Power, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, KeyRound, LoaderCircle, Pencil, Plus, Power, Trash2 } from "lucide-react";
 import { Alert, Modal } from "@/components/ui";
 import { ConfirmModal } from "@/components/confirm-modal";
+import { CopyButton } from "@/components/copy-button";
 import { api, messageFrom } from "@/lib/api";
 import { formatWhen } from "@/lib/datetime";
 import { useLanguage, useT } from "@/lib/i18n";
@@ -26,14 +27,6 @@ function exampleBody(template: Template | undefined): string {
   }
   body.context = "…";
   return JSON.stringify(body, null, 2);
-}
-
-function CopyButton({ text }: { text: string }) {
-  const t = useT();
-  const [copied, setCopied] = useState(false);
-  return <button type="button" onClick={() => { navigator.clipboard.writeText(text); setCopied(true); window.setTimeout(() => setCopied(false), 1500); }}>
-    {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? t("clients.webhooks.copied") : t("clients.webhooks.copy")}
-  </button>;
 }
 
 /** The client's template webhooks: an address another system calls so an

@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import Conversation, Message, PortalUser, now_utc
+from .conversation_webhooks import queue_resolved
 
 
 STATUSES = ("open", "resolved")
@@ -105,6 +106,7 @@ def set_status(db: Session, conversation: Conversation, status: str, *, actor: s
         conversation.resolved_at = now
         conversation.waiting_since = None
         record_activity(db, conversation, "resolved", actor=actor)
+        queue_resolved(db, conversation)
     else:
         conversation.resolved_at = None
         record_activity(db, conversation, "reopened", actor=actor)
@@ -288,6 +290,7 @@ def resolve_without_a_person(
     conversation.resolved_at = stamp
     conversation.waiting_since = None
     record_activity(db, conversation, event, actor=actor, details=details)
+    queue_resolved(db, conversation)
     return True
 
 

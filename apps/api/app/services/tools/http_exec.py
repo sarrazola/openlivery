@@ -4,16 +4,14 @@ Never raises: every failure becomes text handed back to the LLM so a broken
 tool does not break the chat.
 """
 
-import ipaddress
 import json
-import socket
 from urllib.parse import quote, urlparse
 
 import httpx
 
-from ...config import get_settings
 from ...models import AgentTool
 from ...security import decrypt_secret
+from ..outbound_url import refusal
 from ..tool_files import ToolFile, extract_tool_files
 from .specs import path_placeholders
 
@@ -71,23 +69,9 @@ async def execute_http_tool(tool: AgentTool, args: dict) -> tuple[str, bool, lis
 
 
 def _blocked_reason(url: str) -> str | None:
-    """Reject URLs resolving to private/loopback/reserved addresses (SSRF).
-
-    Redirects are disabled at the client. DNS rebinding between this check and
-    the request remains theoretically possible; pinning the resolved IP is not
-    worth the transport complexity here.
-    """
-    if get_settings().tools_allow_private_urls:
-        return None
-    host = urlparse(url).hostname
-    if not host:
-        return "Error: invalid URL"
-    try:
-        infos = socket.getaddrinfo(host, None)
-    except OSError:
-        return f"Error: could not resolve host '{host}'"
-    for info in infos:
-        address = ipaddress.ip_address(info[4][0])
-        if address.is_private or address.is_loopback or address.is_link_local or address.is_reserved:
-            return "Error: the tool URL resolves to a private or reserved address, which is not allowed"
-    return None
+    reason = refusal(url)
+    if reason == "private":
+        return "Error: the tool URL resolves to a private or reserved address, which is not allowed"
+    if reason == "unresolved":
+        return f"Error: could not resolve host '{urlparse(url).hostname}'"
+    return "Error: invalid URL" if reason else None

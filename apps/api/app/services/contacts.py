@@ -9,6 +9,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..models import Contact, ContactIdentity, Conversation, Message, now_utc
+from .phone_format import other_form
 from .whatsapp_identity import is_user_id
 
 
@@ -32,7 +33,13 @@ def phone_from_chat_id(external_chat_id: str | None) -> str | None:
 
 
 def find_contact(db: Session, client_id, phone: str) -> Contact | None:
-    return db.scalar(select(Contact).where(Contact.client_id == client_id, Contact.phone == phone))
+    """The client's contact with that number, in either form it may be written
+    (see ``phone_format``); the exact one first."""
+    for form in (phone, other_form(phone)):
+        contact = form and db.scalar(select(Contact).where(Contact.client_id == client_id, Contact.phone == form))
+        if contact:
+            return contact
+    return None
 
 
 def resolve_contact(

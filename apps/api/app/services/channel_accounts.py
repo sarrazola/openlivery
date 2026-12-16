@@ -67,7 +67,8 @@ def sibling_count(db: Session, conversation: Conversation) -> int:
     ) or 0
 
 
-def _channel_of(db: Session, conversation: Conversation):
+def channel_of(db: Session, conversation: Conversation):
+    """The account the conversation runs on, or None (no account, or removed since)."""
     family = _FAMILY.get(conversation.channel)
     if not family:
         return None
@@ -79,7 +80,7 @@ def _channel_of(db: Session, conversation: Conversation):
 def account_label(db: Session | None, conversation: Conversation) -> str | None:
     if db is None or conversation.channel not in _FAMILY:
         return None
-    channel = _channel_of(db, conversation)
+    channel = channel_of(db, conversation)
     if channel is None:
         return None
     if (channel.label or "").strip():
