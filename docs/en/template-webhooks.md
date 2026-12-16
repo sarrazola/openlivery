@@ -7,6 +7,9 @@ WhatsApp template to a contact: an appointment reminder, an order notice, a
 payment confirmation. The message is stored as the agent's, so when the contact
 answers, the agent replies knowing what was sent.
 
+For the other direction, OpenLivery telling another system how a conversation
+ended, see the [conversation webhook](conversation-webhook.md).
+
 It needs a client with a [WhatsApp Cloud API](whatsapp-cloud-api.md) number and
 at least one approved template.
 
@@ -20,11 +23,11 @@ webhooks for contacts who agreed to receive them.
 1. Open the client and go to **Webhooks**.
 2. **New webhook**: give it a name, choose the WhatsApp number and the template.
    The form shows the variables the template takes.
-3. Save. The row shows the address, the secret and an example call to copy.
+3. Save. The row shows the URL, the secret key and an example call to copy.
 
-The secret is shown once, when the webhook is created. Only its last characters
-stay visible afterwards. If it is lost or exposed, **Regenerate** makes a new
-one and the old one stops working right away.
+The key is shown once, when the webhook is created. Only its last characters
+stay visible afterwards. If it is lost or exposed, **Generate new**
+replaces it and the old one stops working right away.
 
 The agent assigned to the number is the one that answers the contact. A webhook
 can be turned off, edited or deleted; a deleted or turned off webhook stops

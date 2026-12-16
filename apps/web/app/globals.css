@@ -1236,6 +1236,11 @@ textarea { line-height: 1.55; }
 .webhook-example { align-items: flex-start; }
 .webhook-secret-once { color: var(--accent-text); font-weight: 600; }
 .webhook-example pre { flex: 1; min-width: 0; margin: 0; color: var(--muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.contact-field-text .webhook-address { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.webhook-auth { display: grid; gap: 8px; }
+.webhook-auth-closed { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.webhook-auth-closed .field-help { margin: 0; }
+.webhook-document pre { max-height: 260px; overflow: auto; }
 .webhook-variables { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); font-size: 13px; }
 .webhook-template-body { margin: 0; color: var(--muted); white-space: pre-wrap; }
 .contact-field-main { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }

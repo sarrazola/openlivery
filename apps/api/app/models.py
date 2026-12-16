@@ -526,6 +526,54 @@ class TemplateWebhookDelivery(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
 
 
+class ConversationWebhook(Base):
+    """Where a client's conversations are posted when they are resolved: one
+    address of another system per client. ``services.conversation_record`` says
+    what is sent."""
+
+    __tablename__ = "conversation_webhooks"
+    __table_args__ = (UniqueConstraint("client_id", name="uq_conversation_webhooks_client_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_uuid)
+    client_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("clients.id", ondelete="CASCADE"))
+    url: Mapped[str] = mapped_column(Text)
+    # The headers the other system asks for to let the call in, as a dict,
+    # encrypted at rest; never returned by the API. Null when it asks for none.
+    encrypted_headers: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc)
+
+    client: Mapped[Client] = relationship()
+
+
+class ConversationWebhookDelivery(Base):
+    """One resolved conversation to post, queued in the transaction that
+    resolved it. The body is built when it is sent, not stored here."""
+
+    __tablename__ = "conversation_webhook_deliveries"
+
+    # The receiver sees this id and it is the same on every retry.
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_uuid)
+    webhook_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("conversation_webhooks.id", ondelete="CASCADE"), index=True)
+    # A plain id: a conversation deleted before its turn is simply not sent.
+    conversation_id: Mapped[uuid.UUID] = mapped_column()
+    # pending | delivered | failed
+    status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # When it is due; null once it was delivered or given up on.
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    # The lease of the worker sending it now.
+    claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What went wrong on the last attempt (timeout, unreachable, private,
+    # unreadable or http_<status>); null when it was delivered.
+    error: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+
+    webhook: Mapped[ConversationWebhook] = relationship()
+
+
 class WhatsAppCoexistenceEvent(Base):
     """Durable imports and media enrichment, deduplicated before acknowledgement."""
 

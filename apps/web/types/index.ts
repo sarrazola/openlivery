@@ -393,6 +393,16 @@ export type TemplateWebhook = {
   created_at: string;
 };
 
+/** Where a client's resolved conversations are posted. */
+export type ConversationWebhook = {
+  url: string;
+  is_enabled: boolean;
+  /** Whether authentication headers are stored. They are never returned. */
+  has_headers: boolean;
+  /** The latest attempt. `error` is a code: timeout, unreachable, private, unreadable or http_<status>. */
+  last_delivery: { status: "pending" | "delivered" | "failed"; at: string; error: string | null; next_attempt_at: string | null } | null;
+};
+
 export type TemplateSend = {
   name: string;
   language: string;

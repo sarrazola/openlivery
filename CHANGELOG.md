@@ -9,15 +9,17 @@ and are released together.
 
 ## [Unreleased]
 
-Upgrading: this release adds a database migration (applied automatically by the
+Upgrading: this release adds database migrations (applied automatically by the
 Docker stack; run `alembic upgrade head` on local setups).
 
 ### Added
 
 - **Hard block.** Blocking a contact in the portal now offers two kinds, each explained in the dialog. A **soft block** is the block that existed: messages are kept, nobody answers, the person notices nothing. A **hard block** also puts the person on WhatsApp's own block list for the WhatsApp API number they wrote to, so they can no longer write to it and the business cannot write to them. WhatsApp accepts that only for someone who wrote in the last 24 hours, so the option is offered when it can go through and says why when it cannot; a soft-blocked contact can be hard-blocked later with **Block on WhatsApp too**. Unblocking lifts both, and a hard-blocked contact must be unblocked before it is deleted or merged. `POST /api/portal/{slug}/contacts/{id}/block` takes `hard`, `GET` on the same path says whether a hard block is available, and `ContactOut` gains `hard_blocked`. QR lines and the other channels keep the soft block. Migration `0062` adds `contacts.whatsapp_blocks`. See [client portal](docs/en/client-portal.md#blocking-a-contact).
+- **Conversation webhook.** A client's **Webhooks** tab gains **Send data to other systems**: one URL of any tool, and each time a conversation is resolved, by the agent, a person, the contact or a timer, its data is posted there as JSON. It carries the contact with every field the client defined, the conversation with its figures, how it ended and why, the escalations and transfers, the tools the agent used and with what, the ad it came from and, for calls, their duration and summary; never the text of the messages, the files or what the AI cost. Only the URL is needed; a tool that asks for a token or an API key takes its own headers, stored encrypted. Each delivery has an id that does not change on retries, which go on for about a day; the screen shows how the last one went and sends a test with the client's own fields. Adds migration 0063 (two new tables) and `/api/clients/{id}/conversation-webhook`. See [Conversation webhook](docs/en/conversation-webhook.md).
 
 ### Fixed
 
+- **One person, two numbers.** WhatsApp reports Mexican mobiles with a 1 the country dropped, and older Brazilian ones without their ninth digit. A contact is now found by either form, so a call, an import or a template webhook that carries the current number no longer creates a second contact.
 - **QR pairing refused as outdated.** Linking a WhatsApp line by QR failed with `err-client-outdated`: whatsmeow compiles in a fixed WhatsApp Web version, and WhatsApp stops linking devices that announce one it considers old. The bridge now reads the live version from web.whatsapp.com when it starts and uses it if it is newer than the built-in one, keeping the built-in version when the lookup fails; whatsmeow is updated too. Restarting the bridge picks up the version that is live at that moment.
 
 ## [0.5.0] - 2026-11-26

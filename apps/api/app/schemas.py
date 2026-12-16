@@ -1,5 +1,7 @@
+import re
 import uuid
 from datetime import date, datetime
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from typing import Annotated, Literal
@@ -901,6 +903,62 @@ class TemplateWebhookResult(BaseModel):
     started: bool
     duplicate: bool = False
     text: str = ""
+
+
+# Set by the request itself; a value typed by hand would break it.
+_OWN_HEADERS = {"host", "content-type", "content-length", "transfer-encoding", "connection"}
+
+
+class ConversationWebhookSave(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+    is_enabled: bool = True
+    # What the other system asks for to let the call in, by header name. None
+    # keeps the stored ones; an empty dict removes them.
+    headers: dict[str, str] | None = Field(default=None, max_length=10)
+
+    @field_validator("headers")
+    @classmethod
+    def _sendable(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        if value is None:
+            return None
+        cleaned = {name.strip(): content.strip() for name, content in value.items()}
+        for name, content in cleaned.items():
+            if not re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}", name) or name.lower() in _OWN_HEADERS:
+                raise ValueError(f"{name or 'An empty name'} cannot be used as a header")
+            if not re.fullmatch(r"[\x20-\x7e]{1,4096}", content):
+                raise ValueError(f"The value of {name} has characters a header cannot carry")
+        return cleaned
+
+    @field_validator("url")
+    @classmethod
+    def _web_address(cls, value: str) -> str:
+        value = value.strip()
+        parsed = urlparse(value)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError("Enter a full address, starting with https://")
+        return value
+
+
+class ConversationWebhookDeliveryOut(BaseModel):
+    # pending (it failed and will be tried again) | delivered | failed
+    status: str
+    at: datetime
+    error: str | None = None
+    next_attempt_at: datetime | None = None
+
+
+class ConversationWebhookOut(BaseModel):
+    url: str
+    is_enabled: bool
+    # Whether authentication headers are stored. They are never returned.
+    has_headers: bool
+    # The latest attempt, whatever conversation it was for.
+    last_delivery: ConversationWebhookDeliveryOut | None = None
+
+
+class ConversationWebhookTest(BaseModel):
+    ok: bool
+    error: str | None = None
 
 
 class CannedResponseOut(ORMModel):

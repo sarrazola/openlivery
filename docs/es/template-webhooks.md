@@ -8,6 +8,9 @@ aviso de pedido, una confirmación de pago. El mensaje se guarda como del
 agente, así que cuando el contacto responde, el agente contesta sabiendo qué
 se envió.
 
+Para el sentido contrario, que OpenLivery le cuente a otro sistema cómo terminó
+una conversación, mira el [webhook de conversaciones](conversation-webhook.md).
+
 Necesita un cliente con un número de [WhatsApp Cloud API](whatsapp-cloud-api.md)
 y al menos una plantilla aprobada.
 
@@ -21,12 +24,12 @@ que reserva esos webhooks para contactos que aceptaron recibirlas.
 1. Abre el cliente y ve a **Webhooks**.
 2. **Nuevo webhook**: ponle un nombre, elige el número de WhatsApp y la
    plantilla. El formulario muestra las variables que lleva la plantilla.
-3. Guarda. La fila muestra la dirección, el secreto y una llamada de ejemplo
+3. Guarda. La fila muestra la URL, la clave secreta y una llamada de ejemplo
    para copiar.
 
-El secreto se muestra una sola vez, al crear el webhook. Después solo quedan
-visibles sus últimos caracteres. Si se pierde o queda expuesto, **Regenerar**
-crea uno nuevo y el anterior deja de funcionar de inmediato.
+La clave se muestra una sola vez, al crear el webhook. Después solo se ven sus
+últimos caracteres. Si se pierde o queda expuesta, **Generar nueva** la
+reemplaza y la anterior deja de funcionar de inmediato.
 
 El agente asignado al número es el que le responde al contacto. Un webhook se
 puede desactivar, editar o eliminar; uno eliminado o desactivado deja de
@@ -34,9 +37,9 @@ aceptar llamadas de inmediato.
 
 ## Llamarlo
 
-Envía un `POST` con un cuerpo JSON a la dirección, con el secreto como bearer
-en el encabezado `Authorization`. La dirección identifica el webhook y no es
-un secreto: sin el encabezado no envía nada.
+Envía un `POST` con un cuerpo JSON a la URL, con la clave como bearer en el
+encabezado `Authorization`. La URL solo identifica el webhook: sin la clave
+no se envía nada.
 
 ```bash
 curl -X POST https://tu-dominio/api/public/hooks/<id-del-webhook> \
@@ -95,7 +98,7 @@ La respuesta dice a dónde fue el mensaje:
 
 | Estado | Significado |
 | --- | --- |
-| `401` | Falta el secreto o es incorrecto. |
+| `401` | Falta la clave o es incorrecta. |
 | `404` | Ningún webhook tiene esa dirección. |
 | `409` | El webhook, su número o el cliente están desactivados, o la plantilla ya no está aprobada. |
 | `422` | El teléfono no es un número, o falta una variable; el mensaje dice cuál. |
