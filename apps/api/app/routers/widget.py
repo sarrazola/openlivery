@@ -26,6 +26,7 @@ from ..services.tools import run_completion
 from ..services.capture import apply_captures, build_capture_spec, capture_context, field_definitions
 from ..services.follow_ups import after_agent_reply
 from ..services.resolution import build_resolution_spec, resolution_prompt
+from ..services.ai import ReplyBlocked
 from ..services.media_library import build_media_spec, media_prompt
 from ..services.knowledge import contact_context, build_system_prompt, llm_turns, retrieve_knowledge
 from ..services.providers import resolve_agent_credentials
@@ -322,6 +323,11 @@ async def _widget_ai_reply(db: Session, agent: Agent, conversation: Conversation
             temperature=agent.temperature, max_tokens=agent.max_tokens,
             extra_specs=[spec for spec in (capture_spec, resolution_spec, media_spec) if spec] or None,
         )
+    except ReplyBlocked:
+        # The same message would be blocked again: a person takes over.
+        from ..services.social_worker import hand_over_failed_reply
+        await hand_over_failed_reply(db, conversation, "The agent could not reply. A person must continue this conversation.")
+        return None
     except HTTPException:
         return None
 
@@ -360,7 +366,7 @@ async def widget_message(public_id: str, payload: WidgetMessageIn, db: Session =
         await notify_needs_human(db, conversation, content)
         return {"mode": "human", "status": conversation.status, "conversation_id": conversation.id, "reply": None, "messages": []}
     reply = await _widget_ai_reply(db, agent, conversation, content)
-    return {"mode": "ai", "status": conversation.status, "conversation_id": conversation.id, "reply": reply, "reply_at": now_utc() if reply else None, "messages": []}
+    return {"mode": "human" if conversation.mode == "human" else "ai", "status": conversation.status, "conversation_id": conversation.id, "reply": reply, "reply_at": now_utc() if reply else None, "messages": []}
 
 
 @router.post("/{public_id}/media", response_model=WidgetReply, dependencies=[Depends(widget_rate_limit)])
@@ -422,6 +428,7 @@ async def widget_media(
     if mode == "human":
         await notify_needs_human(db, conversation, display_content or llm_content)
     reply = None if mode == "human" else await _widget_ai_reply(db, agent, conversation, llm_content)
+    mode = "human" if conversation.mode == "human" else "ai"
     # Return the refreshed history so the client can render the new attachment.
     history = _session_messages(db, channel, session_id, conversation_id=conversation.id)
     return {"mode": mode, "status": conversation.status, "conversation_id": conversation.id, "reply": reply, "messages": [_message_out(item) for item in history]}

@@ -23,6 +23,12 @@ OpenLivery calls OpenRouter's OpenAI-compatible API at `https://openrouter.ai/ap
 
 Every chat reply comes back with OpenRouter's usage block, including what the call cost. OpenLivery stores that figure with the reply's usage record (`usage_records.cost_usd`), so cost reporting reads real numbers instead of estimating from a price table.
 
+### When a content filter blocks a reply
+
+Some of the providers behind OpenRouter put a content filter in front of the model. When it misreads an ordinary message it answers in the model's place with a fixed refusal, and asking that provider again only repeats it. OpenLivery recognizes the block and sends the same request once more with that provider left out, asking the model's own vendor first (OpenRouter's `provider.ignore` and `provider.order`). Ordinary requests carry no routing of their own: they follow the order set in your OpenRouter account.
+
+If no other provider answers either, the refusal is never sent. On WhatsApp, the web chat and the social channels the conversation goes to a person; the playground shows the error. Both attempts are logged as `Blocked completion`, with the provider and what it said about the filter.
+
 ## Model ids
 
 Models are named by their OpenRouter slug, `vendor/model`: `openai/gpt-6-luna`, `anthropic/claude-sonnet-5`, `google/gemini-3.8-flash`. The agent wizard and the agent page offer a curated preset list, grouped by what an agency actually chooses on (fastest and cheapest, balanced, most capable), and accept any other slug typed by hand. The presets come from `apps/web/lib/providers.ts` and are mirrored, with context windows, capabilities and list prices, in `apps/api/app/services/model_catalog.py` (`GET /api/catalog/models`).

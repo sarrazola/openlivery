@@ -19,6 +19,7 @@ Docker stack; run `alembic upgrade head` on local setups).
 
 ### Fixed
 
+- **A content filter's refusal sent as a reply.** When a provider's content filter misread an ordinary message, its fixed text ("I'm sorry, but I cannot assist with that request.") reached the customer, because the retry went to the same provider and was blocked again. The retry now leaves that provider out and asks the model's own vendor first; if that one gives no answer either, nothing is sent and the conversation goes to a person, on WhatsApp and the web chat too. See [AI providers](docs/en/ai-providers.md#when-a-content-filter-blocks-a-reply).
 - **One person, two numbers.** WhatsApp reports Mexican mobiles with a 1 the country dropped, and older Brazilian ones without their ninth digit. A contact is now found by either form, so a call, an import or a template webhook that carries the current number no longer creates a second contact.
 - **QR pairing refused as outdated.** Linking a WhatsApp line by QR failed with `err-client-outdated`: whatsmeow compiles in a fixed WhatsApp Web version, and WhatsApp stops linking devices that announce one it considers old. The bridge now reads the live version from web.whatsapp.com when it starts and uses it if it is newer than the built-in one, keeping the built-in version when the lookup fails; whatsmeow is updated too. Restarting the bridge picks up the version that is live at that moment.
 

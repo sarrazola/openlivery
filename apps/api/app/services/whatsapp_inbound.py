@@ -22,6 +22,7 @@ from .conversation_state import exchanged_only, note_inbound, note_reply
 from ..models import Agent, Conversation, Message, MessageAttachment, now_utc
 from .attachments import llm_text, store_attachment
 from .knowledge import contact_context, build_system_prompt, llm_turns, retrieve_knowledge
+from .ai import ReplyBlocked
 from .media import audio_filename, describe_image, transcribe_audio
 from .notifications import notify_needs_human
 from .routing import route_new_conversation_by_tags
@@ -485,12 +486,15 @@ async def _reply_with_ai(db: Session, channel, conversation: Conversation, retri
             extra_specs=extra_specs,
         )
     except Exception as exc:
+        # A blocked message stays blocked however often it is sent, so on every
+        # channel a person takes it from here instead of the customer waiting.
+        needs_person = conversation.channel in SOCIAL_PROVIDERS or isinstance(exc, ReplyBlocked)
         channel.last_error = ("Message received, but the agent could not reply. A person must continue this conversation."
-                              if conversation.channel in SOCIAL_PROVIDERS
+                              if needs_person
                               else f"Message received, but the agent could not reply: {str(exc)[:400]}")
         channel.updated_at = now_utc()
         db.commit()
-        if conversation.channel in SOCIAL_PROVIDERS:
+        if needs_person:
             from .social_worker import hand_over_failed_reply
             await hand_over_failed_reply(db, conversation, channel.last_error)
         return InboundResult(accepted=True, conversation_id=conversation.id, mode=conversation.mode)
