@@ -20,6 +20,10 @@ struct Strings {
         let availabilityHint, aiHandling, assignedTo, legacyHuman, signOutTitle, cancel, signOut: String
         let reconnectTitle, reconnectBody, sessionExpired, notificationUnavailable, contacts, connectionError, loading: String
     }
+    struct Archive {
+        let title, open, back, empty, archiveAll, archiveAllTitle, archiveAllCopy, deleteAll, deleteAllTitle, deleteAllCopy: String
+        let archive, restore, delete, badge, locked, deleteTitle, deleteCopy, typeToConfirm, deleteWord, deleteUltimatum: String
+    }
     struct List {
         let signOut, emptyTitle, emptyBody, loadFailed, noMessages, youReply, untitled, webVisitor: String
     }
@@ -47,6 +51,7 @@ struct Strings {
 
     let signIn: SignIn
     let inbox: Inbox
+    let archive: Archive
     let list: List
     let chat: Chat
     let composer: Composer
@@ -100,6 +105,18 @@ struct Strings {
             notificationUnavailable: "This conversation is no longer available.",
             contacts: "Contacts",
             connectionError: "Could not refresh. Showing the last loaded conversations.", loading: "Loading"
+        ),
+        archive: Archive(
+            title: "Archived", open: "Archived conversations", back: "Back to inbox", empty: "No archived conversations",
+            archiveAll: "Archive all resolved", archiveAllTitle: "Archive every resolved conversation?",
+            archiveAllCopy: "{count} conversations leave this inbox and move to Archived, where you can restore or delete them. Reports keep counting them.",
+            deleteAll: "Delete all archived", deleteAllTitle: "Delete every archived conversation?",
+            deleteAllCopy: "{count} conversations, with all their messages and attachments, are removed from the database.",
+            archive: "Archive", restore: "Restore", delete: "Delete", badge: "Archived", locked: "This conversation is archived.",
+            deleteTitle: "Delete the conversation with {title}?",
+            deleteCopy: "The conversation, its messages and attachments are removed from the database.",
+            typeToConfirm: "Type \"{word}\" to confirm", deleteWord: "delete",
+            deleteUltimatum: "This is final: they leave the reports too, and nothing can bring them back."
         ),
         list: List(
             signOut: "Sign out", emptyTitle: "No conversations yet",
@@ -177,6 +194,18 @@ struct Strings {
             notificationUnavailable: "Esta conversación ya no está disponible.",
             contacts: "Contactos",
             connectionError: "No pudimos actualizar. Mostramos las últimas conversaciones cargadas.", loading: "Cargando"
+        ),
+        archive: Archive(
+            title: "Archivadas", open: "Conversaciones archivadas", back: "Volver a la bandeja", empty: "No hay conversaciones archivadas",
+            archiveAll: "Archivar todas las resueltas", archiveAllTitle: "¿Archivar todas las conversaciones resueltas?",
+            archiveAllCopy: "{count} conversaciones salen de esta bandeja y pasan a Archivadas, donde puedes restaurarlas o eliminarlas. Los reportes las siguen contando.",
+            deleteAll: "Eliminar todas las archivadas", deleteAllTitle: "¿Eliminar todas las conversaciones archivadas?",
+            deleteAllCopy: "{count} conversaciones, con todos sus mensajes y adjuntos, se borran de la base de datos.",
+            archive: "Archivar", restore: "Restaurar", delete: "Eliminar", badge: "Archivada", locked: "Esta conversación está archivada.",
+            deleteTitle: "¿Eliminar la conversación con {title}?",
+            deleteCopy: "La conversación, sus mensajes y sus adjuntos se borran de la base de datos.",
+            typeToConfirm: "Escribe \"{word}\" para confirmar", deleteWord: "eliminar",
+            deleteUltimatum: "Es definitivo: también salen de los reportes y no hay forma de recuperarlas."
         ),
         list: List(
             signOut: "Salir", emptyTitle: "Todavía no hay conversaciones",

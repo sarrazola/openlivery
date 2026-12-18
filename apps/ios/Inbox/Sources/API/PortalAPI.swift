@@ -8,6 +8,8 @@ enum PortalAPI {
 
     struct ConversationFilters {
         var status: ConversationStatus?
+        /// The archive is its own inbox: it replaces the status filter.
+        var archived = false
         var mode: ConversationMode?
         var assignee: String?
         var team: String?
@@ -21,7 +23,8 @@ enum PortalAPI {
     /// Only advertised filters are sent; the server owns unread and assignment semantics.
     static func conversationQuery(_ options: ConversationFilters) -> String {
         var items: [URLQueryItem] = []
-        if let status = options.status { items.append(URLQueryItem(name: "status", value: status.rawValue)) }
+        if options.archived { items.append(URLQueryItem(name: "archived", value: "1")) }
+        else if let status = options.status { items.append(URLQueryItem(name: "status", value: status.rawValue)) }
         if let mode = options.mode { items.append(URLQueryItem(name: "mode", value: mode.rawValue)) }
         if let assignee = options.assignee, !assignee.isEmpty { items.append(URLQueryItem(name: "assignee", value: assignee)) }
         if let team = options.team, !team.isEmpty { items.append(URLQueryItem(name: "team", value: team)) }
@@ -84,6 +87,38 @@ enum PortalAPI {
     static func assign(_ server: String, _ session: Session, id: String, assigneeId: String) async throws -> ConversationDetail {
         struct Body: Encodable { let assigneeId: String }
         return try await change(server, session, id: id, action: "assignment", method: "POST", body: Body(assigneeId: assigneeId))
+    }
+
+    /// Archiving takes a resolved case out of the inbox; restoring puts it back.
+    static func setArchived(_ server: String, _ session: Session, id: String, archived: Bool) async throws -> ConversationDetail {
+        struct Body: Encodable { let archived: Bool }
+        return try await change(server, session, id: id, action: "archive", method: "PATCH", body: Body(archived: archived))
+    }
+
+    /// Final, and only accepted for an archived conversation.
+    static func deleteConversation(_ server: String, _ session: Session, id: String) async throws {
+        try await client.requestVoid(server, portal(session, "/conversations/\(enc(id))"), method: "DELETE", token: session.token)
+    }
+
+    static func archiveResolved(_ server: String, _ session: Session) async throws -> BulkResult {
+        try await client.request(server, portal(session, "/conversations/archive-resolved"), method: "POST", token: session.token)
+    }
+
+    /// Deletes the given archived conversations, or the whole archive without `ids`.
+    static func deleteArchived(_ server: String, _ session: Session, ids: [String]? = nil) async throws -> BulkResult {
+        struct Body: Encodable { let ids: [String] }
+        return try await client.request(server, portal(session, "/conversations/delete-archived"), method: "POST", body: ids.map(Body.init), token: session.token)
+    }
+
+    /// The stored summary, if anyone asked for one. Reading it runs no model.
+    static func conversationSummary(_ server: String, _ session: Session, id: String) async throws -> ConversationSummary {
+        try await client.request(server, portal(session, "/conversations/\(enc(id))/summary"), token: session.token)
+    }
+
+    /// Writes the summary with a model call, so it is only sent when a person asks.
+    static func summarize(_ server: String, _ session: Session, id: String, language: String) async throws -> ConversationSummary {
+        struct Body: Encodable { let language: String }
+        return try await client.request(server, portal(session, "/conversations/\(enc(id))/summary"), method: "POST", body: Body(language: language), token: session.token)
     }
 
     static func setTeam(_ server: String, _ session: Session, id: String, teamId: String?) async throws -> ConversationDetail {
@@ -150,6 +185,10 @@ enum PortalAPI {
         try await client.request(server, portal(session, "/teams/\(enc(id))"), method: "PATCH", body: team, token: session.token)
     }
 
+    static func deleteTeam(_ server: String, _ session: Session, id: String) async throws {
+        try await client.requestVoid(server, portal(session, "/teams/\(enc(id))"), method: "DELETE", token: session.token)
+    }
+
     struct ReportFilters {
         var from: String
         var to: String
@@ -199,6 +238,31 @@ enum PortalAPI {
 
     static func updateContact(_ server: String, _ session: Session, id: String, _ contact: ContactUpdate) async throws -> Contact {
         try await client.request(server, portal(session, "/contacts/\(enc(id))"), method: "PATCH", body: contact, token: session.token)
+    }
+
+    /// Folds the contact into `primaryId` and deletes it; the primary comes back.
+    static func mergeContact(_ server: String, _ session: Session, id: String, primaryId: String) async throws -> Contact {
+        struct Body: Encodable { let primaryContactId: String }
+        return try await client.request(server, portal(session, "/contacts/\(enc(id))/merge"), method: "POST", body: Body(primaryContactId: primaryId), token: session.token)
+    }
+
+    /// Final: the contact's conversations and their messages go with it.
+    static func deleteContact(_ server: String, _ session: Session, id: String) async throws {
+        try await client.requestVoid(server, portal(session, "/contacts/\(enc(id))"), method: "DELETE", token: session.token)
+    }
+
+    static func blockOptions(_ server: String, _ session: Session, contactId: String) async throws -> ContactBlockOptions {
+        try await client.request(server, portal(session, "/contacts/\(enc(contactId))/block"), token: session.token)
+    }
+
+    /// `hard` also blocks the person on WhatsApp; unblocking lifts both.
+    static func setBlocked(_ server: String, _ session: Session, contactId: String, blocked: Bool, hard: Bool = false) async throws -> Contact {
+        struct Body: Encodable { let blocked: Bool; let hard: Bool }
+        return try await client.request(server, portal(session, "/contacts/\(enc(contactId))/block"), method: "POST", body: Body(blocked: blocked, hard: hard), token: session.token)
+    }
+
+    static func contactFields(_ server: String, _ session: Session) async throws -> [ContactField] {
+        try await client.request(server, portal(session, "/contact-fields"), token: session.token)
     }
 
     static func contactConversations(_ server: String, _ session: Session, id: String) async throws -> [Conversation] {

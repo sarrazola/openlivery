@@ -26,14 +26,16 @@ struct ActionRow: View {
     var selected = false
     var disabled = false
     var filled = false
+    /// Drawn in the danger colour, for actions that remove or shut something out.
+    var destructive = false
     let action: () -> Void
     @Environment(\.accent) private var accent
 
     var body: some View {
-        let color = filled ? accent.onColor : accent.palette.ink
+        let color = filled ? accent.onColor : destructive ? accent.palette.danger : accent.palette.ink
         Button(action: action) {
             HStack(spacing: 12) {
-                if let symbol { Image(systemName: symbol).font(.system(size: 18)).foregroundStyle(filled ? color : accent.color).frame(width: 22) }
+                if let symbol { Image(systemName: symbol).font(.system(size: 18)).foregroundStyle(filled || destructive ? color : accent.color).frame(width: 22) }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(color).multilineTextAlignment(.leading)
                     if let subtitle, !subtitle.isEmpty {
@@ -262,6 +264,45 @@ struct SheetScaffold<Content: View>: View {
             }
         }
         .tint(accent.color)
+    }
+}
+
+/// A final action the person arms by typing a word, so it never goes through on a stray tap.
+struct TypedConfirmationForm: View {
+    let title: String
+    var detail: String? = nil
+    let warning: String
+    /// The sentence asking for the word, with the word already in it.
+    let prompt: String
+    let word: String
+    let confirmLabel: String
+    let busy: Bool
+    var error: String? = nil
+    let onConfirm: () -> Void
+    @State private var typed = ""
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.title3.weight(.semibold)).foregroundStyle(accent.palette.ink)
+            if let detail { Text(detail).font(.subheadline).foregroundStyle(accent.palette.muted) }
+            ErrorNotice(message: warning).padding(.vertical, 6)
+            FieldLabel(text: prompt).padding(.top, 6)
+            // Its own field: the word must arrive as typed, without autocorrection.
+            TextField(word, text: $typed)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .foregroundStyle(accent.palette.ink)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 48)
+                .background(accent.palette.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(accent.palette.line, lineWidth: 0.5))
+                .disabled(busy)
+                .accessibilityLabel(prompt)
+            if let error { Text(error).foregroundStyle(accent.palette.danger) }
+            PrimaryButton(label: confirmLabel, busy: busy, disabled: !InboxRules.confirms(typed, word: word), brandHex: Theme.dangerHex, action: onConfirm)
+                .padding(.top, 14)
+        }
     }
 }
 

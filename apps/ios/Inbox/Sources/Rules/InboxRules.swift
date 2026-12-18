@@ -90,6 +90,18 @@ enum InboxRules {
         return result
     }
 
+    /// A delete is armed by typing its word; case and stray spaces do not count.
+    static func confirms(_ typed: String, word: String) -> Bool {
+        typed.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(word) == .orderedSame
+    }
+
+    /// A summary arrives as short lines, some carrying a list marker of their own.
+    static func summaryLines(_ summary: String?) -> [String] {
+        (summary ?? "").split(separator: "\n").map { line in
+            line.replacingOccurrences(of: "^\\s*[-*•]\\s*", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        }.filter { !$0.isEmpty }
+    }
+
     /// A row's time follows the customer's message, never an operator action.
     static func timestamp(_ c: Conversation) -> String {
         [c.lastInboundAt, c.createdAt, c.updatedAt].compactMap { $0 }.first { !$0.isEmpty } ?? ""

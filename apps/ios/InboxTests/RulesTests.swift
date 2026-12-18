@@ -45,6 +45,46 @@ final class RulesTests: XCTestCase {
         XCTAssertEqual(InboxRules.interpolate("{agent_name} / {my_name} / {contact_phone} / {contact_email}", vars), "Juan / Juan / +57300 / {contact_email}")
     }
 
+    func testDeleteIsArmedOnlyByItsWord() {
+        XCTAssertTrue(InboxRules.confirms("delete", word: "delete"))
+        XCTAssertTrue(InboxRules.confirms("  Eliminar\n", word: "ELIMINAR"))
+        XCTAssertFalse(InboxRules.confirms("", word: "delete"))
+        XCTAssertFalse(InboxRules.confirms("delet", word: "delete"))
+        XCTAssertFalse(InboxRules.confirms("delete all", word: "delete"))
+    }
+
+    func testSummaryLinesDropListMarkersAndBlanks() {
+        XCTAssertEqual(InboxRules.summaryLines("- Wants a refund\n\n  * Order 1042\n• Waiting on the courier\nPlain line"),
+                       ["Wants a refund", "Order 1042", "Waiting on the courier", "Plain line"])
+        XCTAssertEqual(InboxRules.summaryLines(nil), [])
+        XCTAssertEqual(InboxRules.summaryLines("  \n"), [])
+    }
+
+    func testArchiveReplacesTheStatusFilter() {
+        XCTAssertEqual(PortalAPI.conversationQuery(.init(status: .resolved, limit: 40, offset: 0)), "?status=resolved&limit=40&offset=0")
+        XCTAssertEqual(PortalAPI.conversationQuery(.init(status: .open, archived: true, limit: 40, offset: 0)), "?archived=1&limit=40&offset=0")
+    }
+
+    func testCustomFieldPayloadSendsTheWholeSetOrNothing() {
+        let fields = [
+            ContactField(key: "favorite_color", label: "Color", kind: "text", description: "", builtin: false),
+            ContactField(key: "order_number", label: "Order", kind: "number", description: "", builtin: false),
+        ]
+        XCTAssertEqual(ContactField.payload(fields, values: ["favorite_color": "  blue ", "stale": "x"]), ["favorite_color": "blue", "order_number": ""])
+        XCTAssertNil(ContactField.payload([], values: ["favorite_color": "blue"]))
+    }
+
+    func testCustomFieldKeysTravelAsWritten() throws {
+        let json = #"{"id":"c1","name":"Ana","notes":"","attributes":{"favorite_color":"blue"},"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","conversation_count":2,"open_count":0,"blocked_at":"2026-01-02T00:00:00Z","hard_blocked":true}"#
+        let contact = try APIClient.decoder.decode(Contact.self, from: Data(json.utf8))
+        XCTAssertEqual(contact.attributes, ["favorite_color": "blue"])
+        XCTAssertTrue(contact.isBlocked)
+        XCTAssertEqual(contact.hardBlocked, true)
+
+        let body = try APIClient.encoder.encode(ContactUpdate(attributes: ["favorite_color": "red"]))
+        XCTAssertEqual(String(data: body, encoding: .utf8), #"{"attributes":{"favorite_color":"red"}}"#)
+    }
+
     func testDurationFormatting() {
         let s = WorkspaceStrings.en
         XCTAssertEqual(Reports.duration(nil, s), "No data")

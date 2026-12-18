@@ -43,6 +43,15 @@ final class ThreadCacheTests: XCTestCase {
         XCTAssertNil(ThreadCache.updatedAt("missing"))
     }
 
+    func testRemoveForgetsOnlyTheNamedThreads() {
+        ThreadCache.save(detail("kept", messages: 2))
+        ThreadCache.save(detail("gone", messages: 2, updatedAt: "2026-02-02T00:00:00Z"))
+        ThreadCache.remove(["gone", "never-saved"])
+        XCTAssertNil(ThreadCache.load("gone"))
+        XCTAssertNil(ThreadCache.updatedAt("gone"))
+        XCTAssertNotNil(ThreadCache.load("kept"))
+    }
+
     func testOldestThreadsLeaveWhenTheLimitIsReachedAndClearRemovesAll() {
         for index in 0..<(ThreadCache.threadLimit + 3) {
             ThreadCache.save(detail("t\(index)", messages: 2))

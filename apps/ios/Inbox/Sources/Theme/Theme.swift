@@ -42,6 +42,8 @@ enum Theme {
     static let whatsappGreen = Color(hex: "#16834b")
     static let onlineGreen = Color(hex: "#16a571")
     static let resolvedGreen = Color(hex: "#17876B")
+    /// The fill of a destructive button, readable on both schemes.
+    static let dangerHex = "#d95757"
 
     private static func components(_ hex: String) -> (Double, Double, Double)? {
         let value = hex.replacingOccurrences(of: "#", with: "")

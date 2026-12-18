@@ -62,6 +62,7 @@ struct TeamsPanel: View {
     @State private var creating = false
     @State private var saving = false
     @State private var saveError: String?
+    @State private var confirmDelete = false
     @State private var availabilityBusy = false
     @State private var reload = 0
 
@@ -167,7 +168,22 @@ struct TeamsPanel: View {
             .background(accent.palette.surface)
             .navigationTitle(team == nil ? s.newTeam : s.editTeam)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarLeading) { Button(s.cancel) { creating = false; editing = nil }.disabled(saving) } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button(s.cancel) { creating = false; editing = nil }.disabled(saving) }
+                if team != nil, canManage {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { confirmDelete = true } label: { Image(systemName: "trash").foregroundStyle(accent.palette.danger) }
+                            .disabled(saving)
+                            .accessibilityLabel(s.deleteTeam)
+                    }
+                }
+            }
+            .alert(s.deleteTitle.replacingOccurrences(of: "{name}", with: team?.name ?? ""), isPresented: $confirmDelete) {
+                Button(s.deleteTeam, role: .destructive) { if let team { Task { await remove(team) } } }
+                Button(s.cancel, role: .cancel) {}
+            } message: {
+                Text(s.deleteDescription)
+            }
         }
         .tint(accent.color)
         .interactiveDismissDisabled(saving)
@@ -209,6 +225,19 @@ struct TeamsPanel: View {
             if let api = error as? APIError, api.status == 409 { saveError = WorkspaceStrings.current.duplicateName }
             else { saveError = handle(error) }
         }
+    }
+
+    /// Conversations in the team keep their history; they only lose the team.
+    private func remove(_ team: Team) async {
+        guard canManage, !saving else { return }
+        saving = true
+        saveError = nil
+        defer { saving = false }
+        do {
+            try await PortalAPI.deleteTeam(server, session, id: team.id)
+            editing = nil
+            await load()
+        } catch { saveError = handle(error) }
     }
 
     private func toggleAvailability(_ member: PortalMember) async {

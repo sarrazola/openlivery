@@ -15,7 +15,12 @@ struct ChatView: View {
     @State private var insertedReply: String?
     @State private var now = Date()
 
-    private enum Sheet: String, Identifiable { case details, assignee, team, media, canned; var id: String { rawValue } }
+    private enum Sheet: String, Identifiable {
+        case details, assignee, team, media, canned, summary, block, delete
+        var id: String { rawValue }
+        /// The sheets that draw members, teams, the contact or saved replies.
+        var needsContext: Bool { self == .details || self == .assignee || self == .team || self == .canned }
+    }
 
     init(conversation: Conversation) {
         self.conversation = conversation
@@ -29,13 +34,14 @@ struct ChatView: View {
         let detail = store.detail
         let who = Conversations.name(detail)
         let resolved = detail.status == .resolved
+        let archived = detail.archivedAt != nil
         let replyAllowed = store.loaded && InboxRules.canReply(detail, now: now)
         let windowClosed = InboxRules.isReplyWindowClosed(detail, now: now)
         let social = InboxRules.isSocialChannel(detail.channel)
         let capabilities = InboxRules.capabilities(detail)
         return AnyView(
             VStack(spacing: 0) {
-                header(who: who, resolved: resolved, server: server, session: session)
+                header(who: who, resolved: resolved, archived: archived, server: server, session: session)
                 ZStack(alignment: .bottom) {
                     if !store.loaded {
                         if store.error != nil {
@@ -68,7 +74,7 @@ struct ChatView: View {
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(accent.palette.surface)
                 }
-                footer(detail: detail, who: who, resolved: resolved, replyAllowed: replyAllowed, windowClosed: windowClosed, social: social, capabilities: capabilities, server: server, session: session)
+                footer(detail: detail, who: who, resolved: resolved, archived: archived, replyAllowed: replyAllowed, windowClosed: windowClosed, social: social, capabilities: capabilities, server: server, session: session)
             }
             .background(accent.palette.canvas)
             .toolbar(.hidden, for: .navigationBar)
@@ -93,7 +99,7 @@ struct ChatView: View {
                 Button(c.cancel, role: .cancel) {}
             } message: { Text(c.resolveHint) }
             .sheet(item: $sheet) { which in
-                threadSheet(which, detail: detail, who: who, resolved: resolved, capabilities: capabilities, server: server, session: session)
+                threadSheet(which, detail: detail, who: who, resolved: resolved, archived: archived, capabilities: capabilities, server: server, session: session)
             }
             .sheet(item: $messageAction) { message in
                 actionsSheet(message, detail: detail, who: who, server: server, session: session)
@@ -115,9 +121,10 @@ struct ChatView: View {
 
     // MARK: Header
 
-    private func header(who: String, resolved: Bool, server: String, session: Session) -> some View {
+    private func header(who: String, resolved: Bool, archived: Bool, server: String, session: Session) -> some View {
         let c = ChatStrings.current
         let s = Strings.current.chat
+        let a = Strings.current.archive
         let detail = store.detail
         return VStack(spacing: 0) {
             HStack(spacing: 2) {
@@ -128,7 +135,7 @@ struct ChatView: View {
                         Avatar(name: who, size: 40, radius: 14, fontSize: 18)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(who).font(.headline).foregroundStyle(accent.palette.ink).lineLimit(1)
-                            Text("\(Conversations.channelLabel(detail.channel)) · \(resolved ? c.resolved : detail.mode == .ai ? c.agent : detail.assigneeName ?? c.unassigned)")
+                            Text("\(Conversations.channelLabel(detail.channel)) · \(archived ? a.badge : resolved ? c.resolved : detail.mode == .ai ? c.agent : detail.assigneeName ?? c.unassigned)")
                                 .font(.caption).foregroundStyle(accent.palette.muted).lineLimit(1)
                         }
                         Spacer(minLength: 0)
@@ -141,10 +148,10 @@ struct ChatView: View {
             }
             .padding(.horizontal, 6)
             HStack(spacing: 9) {
-                let badgeColor = resolved ? Theme.resolvedGreen : accent.color
+                let badgeColor = archived ? accent.palette.muted : resolved ? Theme.resolvedGreen : accent.color
                 HStack(spacing: 4) {
-                    Image(systemName: resolved ? "checkmark.circle" : "ellipsis.bubble").font(.system(size: 12))
-                    Text(resolved ? c.resolved : c.open).font(.caption.weight(.semibold))
+                    Image(systemName: archived ? "archivebox" : resolved ? "checkmark.circle" : "ellipsis.bubble").font(.system(size: 12))
+                    Text(archived ? a.badge : resolved ? c.resolved : c.open).font(.caption.weight(.semibold))
                 }
                 .foregroundStyle(badgeColor).padding(.horizontal, 8).padding(.vertical, 5)
                 .background(badgeColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -170,6 +177,35 @@ struct ChatView: View {
                         .background(accent.color, in: Capsule())
                     }
                     .disabled(store.busy || !store.loaded).accessibilityLabel(c.resolve)
+                } else if session.has("inbox.delete") {
+                    // A resolved case can leave for the archive; from there it comes back or goes for good.
+                    if archived {
+                        Button(a.restore) { Task { await setArchived(false, server: server, session: session) } }
+                            .font(.footnote.weight(.semibold)).foregroundStyle(accent.color).disabled(store.busy || !store.loaded)
+                        Button { store.error = nil; sheet = .delete } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "trash").font(.system(size: 13, weight: .semibold))
+                                Text(a.delete).font(.footnote.weight(.semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .frame(minHeight: 32)
+                            .background(Color(hex: Theme.dangerHex), in: Capsule())
+                        }
+                        .disabled(store.busy || !store.loaded)
+                    } else {
+                        Button { Task { await setArchived(true, server: server, session: session) } } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "archivebox").font(.system(size: 13, weight: .semibold))
+                                Text(a.archive).font(.footnote.weight(.semibold))
+                            }
+                            .foregroundStyle(accent.color)
+                            .padding(.horizontal, 11)
+                            .frame(minHeight: 32)
+                            .overlay(Capsule().strokeBorder(accent.color, lineWidth: 1))
+                        }
+                        .disabled(store.busy || !store.loaded)
+                    }
                 }
             }
             .padding(.horizontal, 17)
@@ -182,6 +218,12 @@ struct ChatView: View {
     private func openDetails(_ server: String, _ session: Session) {
         sheet = .details
         Task { await store.loadContext(server, session) }
+    }
+
+    /// The conversation moves to another inbox, so the thread closes with it.
+    private func setArchived(_ archived: Bool, server: String, session: Session) async {
+        let id = store.detail.id
+        if await store.mutate(server, session, { try await PortalAPI.setArchived(server, session, id: id, archived: archived) }) { dismiss() }
     }
 
     // MARK: Messages
@@ -244,7 +286,7 @@ struct ChatView: View {
     // MARK: Footer
 
     @ViewBuilder
-    private func footer(detail: ConversationDetail, who: String, resolved: Bool, replyAllowed: Bool, windowClosed: Bool, social: Bool, capabilities: ChannelCapabilities, server: String, session: Session) -> some View {
+    private func footer(detail: ConversationDetail, who: String, resolved: Bool, archived: Bool, replyAllowed: Bool, windowClosed: Bool, social: Bool, capabilities: ChannelCapabilities, server: String, session: Session) -> some View {
         let c = ChatStrings.current
         let s = Strings.current
         VStack(spacing: 0) {
@@ -262,8 +304,8 @@ struct ChatView: View {
             }
             if resolved {
                 HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle").font(.system(size: 20)).foregroundStyle(accent.color)
-                    Text(c.resolvedHint).font(.footnote).foregroundStyle(accent.palette.muted)
+                    Image(systemName: archived ? "archivebox" : "checkmark.circle").font(.system(size: 20)).foregroundStyle(accent.color)
+                    Text(archived ? s.archive.locked : c.resolvedHint).font(.footnote).foregroundStyle(accent.palette.muted)
                 }
                 .padding(17)
             } else if !store.loaded {
@@ -349,15 +391,18 @@ struct ChatView: View {
         case .media: return c.shared
         case .canned: return c.canned
         case .details: return c.details
+        case .summary: return c.summaryTitle
+        case .block: return c.blockContact
+        case .delete: return Strings.current.archive.delete
         }
     }
 
     @ViewBuilder
-    private func threadSheet(_ which: Sheet, detail: ConversationDetail, who: String, resolved: Bool, capabilities: ChannelCapabilities, server: String, session: Session) -> some View {
+    private func threadSheet(_ which: Sheet, detail: ConversationDetail, who: String, resolved: Bool, archived: Bool, capabilities: ChannelCapabilities, server: String, session: Session) -> some View {
         let c = ChatStrings.current
         let s = Strings.current
         SheetScaffold(title: sheetTitle(which), closeDisabled: store.busy, onClose: { sheet = nil }) {
-            if store.contextLoading, which != .media { ProgressView().tint(accent.color).frame(maxWidth: .infinity).padding(16) }
+            if store.contextLoading, which.needsContext { ProgressView().tint(accent.color).frame(maxWidth: .infinity).padding(16) }
             switch which {
             case .details:
                 VStack(spacing: 9) {
@@ -369,6 +414,7 @@ struct ChatView: View {
                 ActionRow(label: c.assignee, subtitle: detail.assigneeName ?? (detail.mode == .ai ? c.agent : c.unassigned), symbol: "person", disabled: resolved || store.busy || store.contextLoading) { sheet = .assignee }
                 ActionRow(label: c.team, subtitle: detail.teamName ?? c.noTeam, symbol: "person.2", disabled: resolved || store.busy || store.contextLoading) { sheet = .team }
                 ActionRow(label: c.shared, symbol: "photo.on.rectangle") { sheet = .media }
+                ActionRow(label: c.summarize, symbol: "text.alignleft") { sheet = .summary }
                 if detail.channel == "whatsapp_cloud", capabilities.templates != false, detail.mode == .human, !resolved {
                     ActionRow(label: c.sendTemplate, symbol: "doc.text", disabled: store.busy) {
                         sheet = nil
@@ -379,6 +425,10 @@ struct ChatView: View {
                     contactEditor(contact, detail: detail, server: server, session: session)
                 } else if let phone = store.contactPhone(detail) {
                     Text("\(c.phone): \(DialCodes.format(phone))").foregroundStyle(accent.palette.muted).padding(12)
+                }
+                if detail.contactId != nil, !archived, session.has("contacts.manage") {
+                    ActionRow(label: c.blockContact, symbol: "hand.raised", disabled: store.busy, destructive: true) { store.error = nil; sheet = .block }
+                        .padding(.top, 14)
                 }
             case .assignee:
                 ForEach(store.members) { member in
@@ -428,23 +478,48 @@ struct ChatView: View {
                     }
                 }
                 if !store.contextLoading, store.canned.isEmpty { Text(c.noCanned).foregroundStyle(accent.palette.muted).padding(12) }
+            case .summary:
+                ConversationSummaryView(conversationId: detail.id, server: server, session: session)
+            case .block:
+                if let contactId = detail.contactId {
+                    BlockContactForm(contactId: contactId, name: who, server: server, session: session, busy: Binding(get: { store.busy }, set: { store.busy = $0 })) { _ in
+                        // Their conversations left the inboxes with them, this one included.
+                        sheet = nil
+                        dismiss()
+                    }
+                }
+            case .delete:
+                let a = s.archive
+                TypedConfirmationForm(
+                    title: a.deleteTitle.replacingOccurrences(of: "{title}", with: who), detail: a.deleteCopy, warning: a.deleteUltimatum,
+                    prompt: a.typeToConfirm.replacingOccurrences(of: "{word}", with: a.deleteWord), word: a.deleteWord,
+                    confirmLabel: a.delete, busy: store.busy, error: store.error
+                ) {
+                    Task {
+                        if await store.delete(server, session) {
+                            sheet = nil
+                            dismiss()
+                        }
+                    }
+                }
             }
-            if let contextError = store.contextError, which != .media {
+            if let contextError = store.contextError, which.needsContext {
                 Text(contextError).foregroundStyle(accent.palette.danger).padding(.vertical, 10)
                 ActionRow(label: c.retry) { Task { if which == .canned { await store.loadCanned(server, session) } else { await store.loadContext(server, session) } } }
             }
             if let error = store.error, !store.busy, which == .team || which == .assignee {
                 Text(error).foregroundStyle(accent.palette.danger).padding(10)
             }
-            let _ = s
         }
         .presentationDetents([.large])
+        .interactiveDismissDisabled(store.busy)
     }
 
     @ViewBuilder
     private func contactEditor(_ contact: Contact, detail: ConversationDetail, server: String, session: Session) -> some View {
         let c = ChatStrings.current
         let dirty = store.contactName != contact.name || store.contactEmail != (contact.email ?? "") || store.contactNotes != contact.notes
+            || store.fields.contains { (store.contactAttributes[$0.key] ?? "") != (contact.attributes?[$0.key] ?? "") }
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle(text: c.contact)
             Text("\(c.phone): \(store.contactPhone(detail).map { DialCodes.format($0) } ?? "–")").foregroundStyle(accent.palette.muted)
@@ -452,6 +527,11 @@ struct ChatView: View {
             FormTextField(text: Binding(get: { store.contactName }, set: { store.contactName = $0 }), disabled: store.busy, accessibilityLabel: c.name)
             Text(c.email).font(.caption.weight(.semibold)).foregroundStyle(accent.palette.muted)
             FormTextField(text: Binding(get: { store.contactEmail }, set: { store.contactEmail = $0 }), keyboard: .emailAddress, disabled: store.busy, autocapitalize: .never, accessibilityLabel: c.email)
+            ForEach(store.fields) { field in
+                Text(field.label).font(.caption.weight(.semibold)).foregroundStyle(accent.palette.muted)
+                FormTextField(text: Binding(get: { store.contactAttributes[field.key] ?? "" }, set: { store.contactAttributes[field.key] = $0 }),
+                              placeholder: field.description, keyboard: field.keyboard, disabled: store.busy, autocapitalize: field.kind == "text" ? .sentences : .never, accessibilityLabel: field.label)
+            }
             Text(c.notes).font(.caption.weight(.semibold)).foregroundStyle(accent.palette.muted)
             FormTextField(text: Binding(get: { store.contactNotes }, set: { store.contactNotes = $0 }), multiline: true, disabled: store.busy, accessibilityLabel: c.notes)
             Text(c.notesHint).font(.caption).foregroundStyle(accent.palette.muted)
@@ -621,6 +701,9 @@ final class ChatStore {
     var contactName = ""
     var contactEmail = ""
     var contactNotes = ""
+    /// The client's custom contact fields and the values being edited, by key.
+    var fields: [ContactField] = []
+    var contactAttributes: [String: String] = [:]
     var history: [Conversation] = []
     var canned: [CannedReply] = []
     var cannedQuery = ""
@@ -634,6 +717,8 @@ final class ChatStore {
     private var revision = 0
     private var lastMessageId: String?
     private var readSignature: String?
+    /// Set once the conversation is deleted, so a poll does not report it missing.
+    private var removed = false
 
     init(conversation: Conversation) {
         detail = ConversationDetail(opening: conversation)
@@ -674,7 +759,7 @@ final class ChatStore {
     }
 
     func load(_ server: String, _ session: Session, manual: Bool = false) async {
-        guard !loading, !mutating, foreground || manual else { return }
+        guard !loading, !mutating, !removed, foreground || manual else { return }
         loading = true
         let generation = revision
         defer { loading = false }
@@ -714,6 +799,25 @@ final class ChatStore {
         }
     }
 
+    /// Final: the conversation and the copy kept on this phone both go.
+    func delete(_ server: String, _ session: Session) async -> Bool {
+        guard !mutating else { return false }
+        mutating = true
+        revision += 1
+        busy = true
+        error = nil
+        defer { mutating = false; busy = false }
+        do {
+            try await PortalAPI.deleteConversation(server, session, id: detail.id)
+            removed = true
+            ThreadCache.remove([detail.id])
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
     func loadContext(_ server: String, _ session: Session) async {
         contextLoading = true
         contextError = nil
@@ -728,7 +832,10 @@ final class ChatStore {
                 contactName = data.name
                 contactEmail = data.email ?? ""
                 contactNotes = data.notes
+                contactAttributes = data.attributes ?? [:]
             } catch { failure = error }
+            // The contact still edits without the definitions; its custom values are then left alone.
+            if let rows = try? await PortalAPI.contactFields(server, session) { fields = rows.filter { !$0.builtin } }
             do { history = try await PortalAPI.contactConversations(server, session, id: contactId).filter { $0.id != detail.id } } catch { failure = error }
         }
         if let failure {
@@ -756,12 +863,14 @@ final class ChatStore {
             let saved = try await PortalAPI.updateContact(server, session, id: contact.id, ContactUpdate(
                 name: contactName.trimmingCharacters(in: .whitespaces),
                 email: .some(contactEmail.trimmingCharacters(in: .whitespaces).isEmpty ? nil : contactEmail.trimmingCharacters(in: .whitespaces)),
-                notes: contactNotes
+                notes: contactNotes,
+                attributes: ContactField.payload(fields, values: contactAttributes)
             ))
             self.contact = saved
             contactName = saved.name
             contactEmail = saved.email ?? ""
             contactNotes = saved.notes
+            contactAttributes = saved.attributes ?? [:]
         } catch {
             contextError = (error as? APIError)?.message ?? ChatStrings.current.updateFailed
         }

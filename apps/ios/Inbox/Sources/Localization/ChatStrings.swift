@@ -18,6 +18,8 @@ struct ChatStrings {
     let file, removeFile, attachmentFailed, attachmentRetry, shareUnavailable, audioFailed, openFile, viewImage: String
     let caption, attached, pickFailed, recordFailed, notifications: String
     let recordAudio, reviewAudio, review, audioReady, micUnavailable, recordingTooShort: String
+    let blockContact: String
+    let summarize, summaryTitle, summaryWriting, summaryMeta, summaryStale, summaryUpdate, summaryPrivate, summaryFailed: String
     let events: [String: String]
 
     static var current: ChatStrings { AppLocale.pick(en, es) }
@@ -82,6 +84,10 @@ struct ChatStrings {
         recordAudio: "Record audio", reviewAudio: "Stop and review audio", review: "Review", audioReady: "Audio message",
         micUnavailable: "The microphone is unavailable. Open the app directly on your phone and check microphone access in Settings.",
         recordingTooShort: "Recording is too short. Try again.",
+        blockContact: "Block contact",
+        summarize: "Summarize conversation", summaryTitle: "Conversation summary", summaryWriting: "Writing the summary…",
+        summaryMeta: "{count} messages · {when}", summaryStale: "New messages since this summary", summaryUpdate: "Update",
+        summaryPrivate: "Only your team sees this. It is not sent to the customer.", summaryFailed: "Could not load the summary",
         events: [
             "resolved": "{actor} resolved the conversation", "reopened": "{actor} reopened the conversation", "reopened_by_contact": "The contact wrote again",
             "taken_over": "{actor} took over the conversation", "returned_to_ai": "{actor} returned the conversation to the assistant",
@@ -91,6 +97,8 @@ struct ChatStrings {
             "assigned": "{actor} assigned the conversation to {assignee}", "transferred": "{actor} transferred the conversation to {assignee}", "unassigned": "{actor} released the conversation",
             "started": "{actor} started the conversation", "team_assigned": "{actor} moved the conversation to {team}", "team_removed": "{actor} removed the conversation from {team}",
             "escalated": "{actor} escalated to {target}: {reason}",
+            "archived": "{actor} archived the conversation", "unarchived": "{actor} restored the conversation from the archive",
+            "blocked": "{actor} blocked the contact", "unblocked": "{actor} unblocked the contact; messages sent while blocked were not answered",
         ]
     )
 
@@ -130,6 +138,10 @@ struct ChatStrings {
         recordAudio: "Grabar audio", reviewAudio: "Detener y revisar audio", review: "Revisar", audioReady: "Mensaje de audio",
         micUnavailable: "El micrófono no está disponible. Abre la app directamente en tu teléfono y revisa el acceso al micrófono en Ajustes.",
         recordingTooShort: "La grabación es demasiado corta. Inténtalo de nuevo.",
+        blockContact: "Bloquear contacto",
+        summarize: "Resumir conversación", summaryTitle: "Resumen de la conversación", summaryWriting: "Escribiendo el resumen…",
+        summaryMeta: "{count} mensajes · {when}", summaryStale: "Hay mensajes nuevos desde este resumen", summaryUpdate: "Actualizar",
+        summaryPrivate: "Solo lo ve tu equipo. No se envía al cliente.", summaryFailed: "No se pudo cargar el resumen",
         events: [
             "resolved": "{actor} resolvió la conversación", "reopened": "{actor} reabrió la conversación", "reopened_by_contact": "El contacto volvió a escribir",
             "taken_over": "{actor} tomó la conversación", "returned_to_ai": "{actor} devolvió la conversación al asistente",
@@ -139,6 +151,8 @@ struct ChatStrings {
             "assigned": "{actor} asignó la conversación a {assignee}", "transferred": "{actor} transfirió la conversación a {assignee}", "unassigned": "{actor} liberó la conversación",
             "started": "{actor} inició la conversación", "team_assigned": "{actor} movió la conversación a {team}", "team_removed": "{actor} quitó la conversación de {team}",
             "escalated": "{actor} escaló a {target}: {reason}",
+            "archived": "{actor} archivó la conversación", "unarchived": "{actor} restauró la conversación del archivo",
+            "blocked": "{actor} bloqueó el contacto", "unblocked": "{actor} desbloqueó el contacto; los mensajes enviados durante el bloqueo no se respondieron",
         ]
     )
 }

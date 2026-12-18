@@ -62,4 +62,5 @@ xcodebuild -project Inbox.xcodeproj -scheme Inbox \
   cached copy, both read offline, and everything refreshes the moment the
   network is back. The inbox fetches its ten newest open threads ahead.
   Screens with nothing yet draw placeholders in the shape of their rows.
-  Sign-out and a rejected session remove the files.
+  Sign-out and a rejected session remove the files, and deleting a
+  conversation or a contact removes its threads.
