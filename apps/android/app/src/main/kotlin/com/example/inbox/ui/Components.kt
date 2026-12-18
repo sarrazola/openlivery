@@ -29,6 +29,18 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material3.Icon
@@ -48,6 +60,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -64,6 +77,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.inbox.rules.Conversations
+import com.example.inbox.rules.InboxRules
 
 @Composable
 fun Avatar(name: String, size: Dp = 48.dp, radius: Dp = 18.dp, fontSize: Int = 19) {
@@ -134,6 +148,22 @@ fun PrimaryButton(label: String, enabled: Boolean = true, busy: Boolean = false,
     ) {
         if (busy) CircularProgressIndicator(color = accent.onColor, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
         else Text(label, color = accent.onColor, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    }
+}
+
+/** The button of an action that cannot be taken back. */
+@Composable
+fun DangerButton(label: String, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
+    val palette = LocalAccent.current.palette
+    val active = enabled && !busy
+    Box(
+        modifier = Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(14.dp))
+            .background(palette.danger.copy(alpha = if (active || busy) 1f else 0.45f))
+            .clickable(enabled = active, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+        else Text(label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp, textAlign = TextAlign.Center)
     }
 }
 
@@ -278,6 +308,39 @@ fun Outlined(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
 
 // MARK: Forms
 
+/** A popup menu on the app's own surface instead of the tinted one Material gives it. */
+@Composable
+fun AppMenu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, containerColor = LocalAccent.current.palette.raised, content = content)
+}
+
+@Composable
+fun AppMenuItem(label: String, icon: ImageVector? = null, danger: Boolean = false, onClick: () -> Unit) {
+    val palette = LocalAccent.current.palette
+    val color = if (danger) palette.danger else palette.ink
+    DropdownMenuItem(text = { Text(label, color = color) }, leadingIcon = icon?.let { { Icon(it, null, tint = color) } }, onClick = onClick)
+}
+
+/**
+ * Puts a value on the clipboard. Android 13 and later confirm a copy
+ * themselves; before that the icon turns into a check for a moment.
+ */
+@Composable
+fun CopyButton(value: String, label: String, copiedLabel: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val accent = LocalAccent.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
+    Icon(
+        if (copied) Icons.Default.Check else Icons.Default.ContentCopy, contentDescription = if (copied) copiedLabel else label,
+        tint = if (copied) Theme.resolvedGreen else accent.palette.muted,
+        modifier = modifier.size(32.dp).clip(CircleShape).clickable {
+            val done = runCatching { (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, value)) }.isSuccess
+            if (done && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) copied = true
+        }.padding(8.dp),
+    )
+}
+
 @Composable
 fun FieldLabel(text: String, modifier: Modifier = Modifier) {
     Text(text, color = LocalAccent.current.palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = modifier.padding(top = 12.dp, bottom = 6.dp))
@@ -385,5 +448,28 @@ fun SheetScaffold(title: String, closeLabel: String, closeEnabled: Boolean = tru
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 30.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
         )
+    }
+}
+
+/**
+ * The sheet every delete goes through: what is lost, that it is final, and a
+ * word to type before the button answers. Typing is what makes a slip of the
+ * finger harmless.
+ */
+@Composable
+fun TypedConfirmationSheet(
+    title: String, detail: String?, warning: String, prompt: String, word: String, confirmLabel: String, closeLabel: String,
+    busy: Boolean, error: String?, onClose: () -> Unit, onConfirm: () -> Unit,
+) {
+    val palette = LocalAccent.current.palette
+    var typed by remember { androidx.compose.runtime.mutableStateOf("") }
+    SheetScaffold(title, closeLabel, closeEnabled = !busy, onClose = onClose) {
+        detail?.let { Text(it, color = palette.ink, fontSize = 15.sp) }
+        Text(warning, color = palette.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        FieldLabel(prompt.replace("{word}", word))
+        FormTextField(typed, { typed = it }, placeholder = word, enabled = !busy)
+        error?.let { Text(it, color = palette.danger, fontSize = 14.sp) }
+        Spacer(Modifier.height(4.dp))
+        DangerButton(confirmLabel, enabled = InboxRules.confirms(typed, word), busy = busy, onClick = onConfirm)
     }
 }

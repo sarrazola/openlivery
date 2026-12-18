@@ -4,6 +4,8 @@ import com.example.inbox.api.Conversation
 import com.example.inbox.api.ConversationDetail
 import com.example.inbox.localization.Strings
 import com.example.inbox.localization.WorkspaceStrings
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * What to call a conversation.
@@ -34,6 +36,8 @@ object Conversations {
             "playground" -> s.playground
             "instagram" -> s.instagram
             "messenger" -> s.messenger
+            "telegram" -> s.telegram
+            "phone" -> s.phone
             else -> channel
         }
     }
@@ -45,8 +49,27 @@ object Conversations {
         "instagram" -> "Instagram"
         "messenger" -> "Facebook Messenger"
         "widget" -> WorkspaceStrings.current.web
+        "telegram" -> "Telegram"
+        "phone" -> Strings.current.channels.phone
         else -> channel
     }
+
+    /** A call's length as a clock reads it: 125 seconds is 2:05. */
+    fun callDuration(seconds: Int?): String {
+        val value = maxOf(0, seconds ?: 0)
+        return String.format(java.util.Locale.ROOT, "%d:%02d", value / 60, value % 60)
+    }
+
+    /** Where the conversation came from, when an ad or a post brought it: `post`, `ad`, or nothing. */
+    fun acquisitionKind(acquisition: JsonObject?): String? {
+        val source = acquisition?.text("source_type") ?: return null
+        return if (source == "post") "post" else "ad"
+    }
+
+    /** The ad's headline, or its link when it has none. */
+    fun acquisitionDetail(acquisition: JsonObject?): String? = acquisition?.text("headline") ?: acquisition?.text("source_url")
+
+    private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
 
     /** Who this conversation is with. */
     fun name(c: Conversation): String {

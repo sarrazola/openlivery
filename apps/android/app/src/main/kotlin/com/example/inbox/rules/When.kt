@@ -55,6 +55,8 @@ object When {
         }
     }
 
+    fun shortDate(day: LocalDate): String = day.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).withLocale(Locale.getDefault()))
+
     fun shortDate(iso: String): String = local(iso)?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).withLocale(Locale.getDefault())) ?: ""
 
     fun sameDay(a: String, b: String): Boolean {

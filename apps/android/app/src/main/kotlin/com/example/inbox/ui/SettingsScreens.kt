@@ -47,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -362,20 +364,26 @@ private fun TemplatesScreen(model: AppModel, onBack: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<Template?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    // Without a WhatsApp Business line there is nothing to submit a template to.
+    var noLine by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(reload) {
-        try { items = PortalApi.templates(server, session); error = null } catch (f: CancellationException) { throw f }
-        catch (f: ApiException) { if (f.isUnauthorized) model.expireSession(); error = if (f.status == 404 || f.status == 400) s.noLine else f.message } catch (f: Exception) { error = s.loadFailed }
+        try { items = PortalApi.templates(server, session); error = null; noLine = false } catch (f: CancellationException) { throw f }
+        catch (f: ApiException) { if (f.isUnauthorized) model.expireSession(); noLine = f.status == 404 || f.status == 400; error = if (noLine) s.noLine else f.message } catch (f: Exception) { error = s.loadFailed }
         loading = false
     }
+    if (creating) {
+        TemplateEditor(model) { saved -> creating = false; if (saved) { loading = true; reload += 1 } }
+        return
+    }
     Column(Modifier.fillMaxSize()) {
-        TopBar(s.templates, s.cancel, onBack)
+        TopBar(s.templates, s.cancel, onBack) { if (canManage && !loading && !noLine) Text("+", color = accent.color, fontSize = 24.sp, modifier = Modifier.semantics { contentDescription = s.newTemplate }.clickable { creating = true }.padding(8.dp)) }
         Line()
         Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(if (canManage) s.templatesHint else s.readOnly, color = palette.muted, fontSize = 13.sp)
-            if (canManage) Text(s.templatesWebOnly, color = palette.muted, fontSize = 13.sp)
             error?.let { ErrorNotice(it, s.retry) { reload += 1 } }
             if (loading) ContactsSkeleton(Strings.current.inbox.loading, 4) else if (items.isEmpty() && error == null) Text(s.noTemplates, color = palette.muted)
             items.forEach { item ->

@@ -20,6 +20,11 @@ class ChatStrings(
     val sendTemplate: String, val templates: String, val noTemplates: String, val templateValue: String, val preview: String,
     val mediaLink: String, val latitude: String, val longitude: String, val placeName: String, val address: String,
     val buttonCode: String, val buttonLink: String,
+    val summarize: String, val summaryTitle: String, val summaryWriting: String, val summaryMeta: String, val summaryStale: String,
+    val summaryUpdate: String, val summaryPrivate: String, val summaryFailed: String,
+    val channelAttention: String, val callNoReply: String, val callTitle: String, val callCaller: String, val callDuration: String,
+    val callInProgress: String, val callSummary: String, val phonePaused: String, val keepHuman: String, val fromAd: String, val fromPost: String,
+    val copyOfferCode: String,
     val events: Map<String, String>,
 ) {
     fun delivery(label: String): String = when (label) {
@@ -66,9 +71,12 @@ class ChatStrings(
             history = "Previous conversations", noHistory = "No other conversations", loadFailed = "Could not load conversation details",
             shared = "Shared content", noMedia = "No attachments yet", blockContact = "Block contact",
             sendTemplate = "Send template", templates = "Approved templates",
-            noTemplates = "No approved templates are available. Create and submit one from the inbox on the web.",
+            noTemplates = "No approved templates are available. Create one in Settings and submit it for review.",
             templateValue = "Value", preview = "Preview", mediaLink = "Link to the {kind}", latitude = "Latitude", longitude = "Longitude",
             placeName = "Place name", address = "Address", buttonCode = "Code to copy", buttonLink = "Link for \"{text}\"",
+            summarize = "Summarize conversation", summaryTitle = "Conversation summary", summaryWriting = "Writing the summary…",
+            summaryMeta = "{count} messages · {when}", summaryStale = "New messages since this summary", summaryUpdate = "Update",
+            summaryPrivate = "Only your team sees this. It is not sent to the customer.", summaryFailed = "Could not load the summary",
             events = mapOf(
                 "resolved" to "{actor} resolved the conversation", "reopened" to "{actor} reopened the conversation", "reopened_by_contact" to "The contact wrote again",
                 "taken_over" to "{actor} took over the conversation", "returned_to_ai" to "{actor} returned the conversation to the assistant",
@@ -76,7 +84,15 @@ class ChatStrings(
                 "resolved_by_agent" to "{actor} resolved the conversation: {reason}", "closed_unanswered" to "Resolved after {hours} h without an answer to the follow-ups",
                 "assigned" to "{actor} assigned the conversation to {assignee}", "unassigned" to "{actor} removed the assignment", "team_changed" to "{actor} moved the conversation to {team}",
                 "blocked" to "{actor} blocked the contact", "unblocked" to "{actor} unblocked the contact; messages sent while blocked were not answered",
+                "archived" to "{actor} archived the conversation", "unarchived" to "{actor} restored the conversation from the archive",
+                "answered_from_phone" to "{actor} replied from the phone; the AI is temporarily paused",
+                "resumed_after_phone" to "The phone pause ended; the AI can reply again",
             ),
+            channelAttention = "The channel connection needs attention. Ask an administrator to reconnect it.",
+            callNoReply = "This is a phone call. Messages cannot be sent to it from here.", callTitle = "Phone call", callCaller = "Caller",
+            callDuration = "Duration", callInProgress = "Call in progress", callSummary = "Summary",
+            phonePaused = "Paused after a phone reply until {time}", keepHuman = "Keep under human control",
+            fromAd = "From an ad", fromPost = "From a post", copyOfferCode = "Copy offer code",
         )
 
         val es = ChatStrings(
@@ -104,9 +120,12 @@ class ChatStrings(
             history = "Conversaciones anteriores", noHistory = "No hay otras conversaciones", loadFailed = "No se pudieron cargar los detalles",
             shared = "Contenido compartido", noMedia = "Todavía no hay adjuntos", blockContact = "Bloquear contacto",
             sendTemplate = "Enviar plantilla", templates = "Plantillas aprobadas",
-            noTemplates = "No hay plantillas aprobadas. Crea y envía una a revisión desde la bandeja en la web.",
+            noTemplates = "No hay plantillas aprobadas. Crea una en Configuración y envíala a revisión.",
             templateValue = "Valor", preview = "Vista previa", mediaLink = "Enlace al {kind}", latitude = "Latitud", longitude = "Longitud",
             placeName = "Nombre del lugar", address = "Dirección", buttonCode = "Código para copiar", buttonLink = "Enlace para \"{text}\"",
+            summarize = "Resumir conversación", summaryTitle = "Resumen de la conversación", summaryWriting = "Escribiendo el resumen…",
+            summaryMeta = "{count} mensajes · {when}", summaryStale = "Hay mensajes nuevos desde este resumen", summaryUpdate = "Actualizar",
+            summaryPrivate = "Solo lo ve tu equipo. No se envía al cliente.", summaryFailed = "No se pudo cargar el resumen",
             events = mapOf(
                 "resolved" to "{actor} resolvió la conversación", "reopened" to "{actor} reabrió la conversación", "reopened_by_contact" to "El contacto volvió a escribir",
                 "taken_over" to "{actor} tomó la conversación", "returned_to_ai" to "{actor} devolvió la conversación al asistente",
@@ -114,7 +133,15 @@ class ChatStrings(
                 "resolved_by_agent" to "{actor} resolvió la conversación: {reason}", "closed_unanswered" to "Resuelta después de {hours} h sin respuesta a los mensajes de seguimiento",
                 "assigned" to "{actor} asignó la conversación a {assignee}", "unassigned" to "{actor} quitó la asignación", "team_changed" to "{actor} pasó la conversación a {team}",
                 "blocked" to "{actor} bloqueó el contacto", "unblocked" to "{actor} desbloqueó el contacto; los mensajes enviados durante el bloqueo no se respondieron",
+                "archived" to "{actor} archivó la conversación", "unarchived" to "{actor} restauró la conversación del archivo",
+                "answered_from_phone" to "{actor} respondió desde el teléfono; la IA está pausada temporalmente",
+                "resumed_after_phone" to "Terminó la pausa del teléfono; la IA puede responder de nuevo",
             ),
+            channelAttention = "Hay que volver a conectar el canal. Pide a un administrador que lo haga.",
+            callNoReply = "Esta es una llamada. No se le pueden enviar mensajes desde aquí.", callTitle = "Llamada", callCaller = "Llamó",
+            callDuration = "Duración", callInProgress = "Llamada en curso", callSummary = "Resumen",
+            phonePaused = "Pausa por respuesta desde el teléfono hasta {time}", keepHuman = "Mantener el control humano",
+            fromAd = "Desde un anuncio", fromPost = "Desde una publicación", copyOfferCode = "Copiar código de oferta",
         )
     }
 }

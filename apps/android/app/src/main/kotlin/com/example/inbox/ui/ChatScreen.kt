@@ -37,6 +37,15 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.PhoneInTalk
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.foundation.border
+import com.example.inbox.api.PhoneCall
+import com.example.inbox.api.MessageButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -58,6 +67,7 @@ import com.example.inbox.AppModel
 import com.example.inbox.api.ApiException
 import com.example.inbox.api.CannedReply
 import com.example.inbox.api.Contact
+import com.example.inbox.api.ContactField
 import com.example.inbox.api.ContactUpdate
 import com.example.inbox.api.Conversation
 import com.example.inbox.api.ConversationDetail
@@ -96,6 +106,9 @@ class ChatStore(conversation: Conversation) {
     var contactName by mutableStateOf("")
     var contactEmail by mutableStateOf("")
     var contactNotes by mutableStateOf("")
+    /** The client's custom fields and what the editor holds for each. */
+    var fields by mutableStateOf<List<ContactField>>(emptyList())
+    var contactAttributes by mutableStateOf<Map<String, String>>(emptyMap())
     var history by mutableStateOf<List<Conversation>>(emptyList())
     var canned by mutableStateOf<List<CannedReply>>(emptyList())
     var cannedQuery by mutableStateOf("")
@@ -109,6 +122,8 @@ class ChatStore(conversation: Conversation) {
     private var revision = 0
     private var lastMessageId: String? = null
     private var readSignature: String? = null
+    /** Set once the conversation is deleted, so no poll asks for what is gone. */
+    private var removed = false
 
     fun contactPhone(detail: ConversationDetail): String? =
         contact?.phone ?: if (InboxRules.isWhatsApp(detail.channel)) Conversations.phone(detail.externalChatId) else null
@@ -135,7 +150,7 @@ class ChatStore(conversation: Conversation) {
     }
 
     suspend fun load(server: String, session: Session, manual: Boolean = false) {
-        if (loading || mutating || (!foreground && !manual)) return
+        if (removed || loading || mutating || (!foreground && !manual)) return
         loading = true
         val generation = revision
         try {
@@ -180,11 +195,33 @@ class ChatStore(conversation: Conversation) {
         }
     }
 
+    suspend fun delete(server: String, session: Session): Boolean {
+        if (mutating) return false
+        mutating = true
+        revision += 1
+        busy = true
+        error = null
+        return try {
+            PortalApi.deleteConversation(server, session, detail.id)
+            removed = true
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            report(error)
+            false
+        } finally {
+            mutating = false
+            busy = false
+        }
+    }
+
     private fun adopt(saved: Contact) {
         contact = saved
         contactName = saved.name
         contactEmail = saved.email ?: ""
         contactNotes = saved.notes
+        contactAttributes = saved.attributes ?: emptyMap()
     }
 
     private fun contextFailure(error: Exception, fallback: String): String {
@@ -212,6 +249,8 @@ class ChatStore(conversation: Conversation) {
             detail.contactId?.let { contactId ->
                 attempt { PortalApi.contact(server, session, contactId) }?.let { adopt(it) }
                 attempt { PortalApi.contactConversations(server, session, contactId) }?.let { rows -> history = rows.filter { it.id != detail.id } }
+                // Without the definitions the editor only loses its custom fields, so a refusal here is not the sheet's failure.
+                runCatching { PortalApi.contactFields(server, session) }.onFailure { if (it is CancellationException) throw it }.getOrNull()?.let { rows -> fields = rows.filter { !it.builtin } }
             }
             failure?.let { contextError = contextFailure(it, ChatStrings.current.loadFailed) }
         } finally {
@@ -242,7 +281,10 @@ class ChatStore(conversation: Conversation) {
         contextError = null
         return try {
             val email = contactEmail.trim()
-            adopt(PortalApi.updateContact(server, session, current.id, ContactUpdate(name = contactName.trim(), email = email.ifEmpty { null }, clearEmail = email.isEmpty(), notes = contactNotes)))
+            adopt(PortalApi.updateContact(server, session, current.id, ContactUpdate(
+                name = contactName.trim(), email = email.ifEmpty { null }, clearEmail = email.isEmpty(), notes = contactNotes,
+                attributes = ContactField.payload(fields, contactAttributes),
+            )))
             true
         } catch (error: CancellationException) {
             throw error
@@ -274,11 +316,13 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
     var messageAction by remember(conversation.id) { mutableStateOf<Message?>(null) }
     var templateOpen by remember(conversation.id) { mutableStateOf(false) }
     var blocking by remember(conversation.id) { mutableStateOf(false) }
+    var deleting by remember(conversation.id) { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val detail = store.detail
     val who = Conversations.name(detail)
     val resolved = detail.status == ConversationStatus.RESOLVED
+    val archived = detail.archivedAt != null
     val replyAllowed = store.loaded && InboxRules.canReply(detail, now)
     val windowClosed = InboxRules.isReplyWindowClosed(detail, now)
     val capabilities = InboxRules.capabilities(detail)
@@ -323,7 +367,7 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
                     Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                         Text(who, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            listOfNotNull(Conversations.channelName(detail.channel), detail.assigneeName ?: if (detail.mode == ConversationMode.AI) s.inbox.aiHandling else null).joinToString(" · "),
+                            listOfNotNull(Conversations.channelName(detail.channel), detail.accountLabel?.takeIf { it.isNotEmpty() }, detail.assigneeName ?: if (detail.mode == ConversationMode.AI) s.inbox.aiHandling else null).joinToString(" · "),
                             color = palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -332,11 +376,18 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
             }
             // The case's state and what can be done with it sit under the name, which stays wide enough to read.
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                val badge = if (resolved) Theme.resolvedGreen else accent.color
+                val badge = if (archived) palette.muted else if (resolved) Theme.resolvedGreen else accent.color
                 Text(
-                    if (resolved) c.resolved else c.open, color = badge, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    if (archived) s.archive.badge else if (resolved) c.resolved else c.open, color = badge, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(badge.copy(alpha = 0.10f)).padding(horizontal = 8.dp, vertical = 5.dp),
                 )
+                // Where the case came from; the details sheet names the ad.
+                Conversations.acquisitionKind(detail.acquisition)?.let { kind ->
+                    Icon(
+                        Icons.Default.Campaign, contentDescription = if (kind == "post") c.fromPost else c.fromAd, tint = palette.muted,
+                        modifier = Modifier.padding(start = 6.dp).size(26.dp).clip(RoundedCornerShape(8.dp)).background(palette.canvas).clickable { openDetails() }.padding(5.dp),
+                    )
+                }
                 detail.teamName?.let { Text(it, color = palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(start = 9.dp)) }
                 Spacer(Modifier.weight(1f))
                 if (!resolved) {
@@ -352,10 +403,25 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
                         c.resolve, color = palette.muted, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
                         modifier = Modifier.clickable(enabled = store.loaded && !store.busy) { confirmResolve = true }.padding(6.dp),
                     )
+                } else if (session.has("inbox.delete")) {
+                    // An archived or restored thread belongs to another list, so the thread is left once it moves.
+                    fun setArchived(value: Boolean) { scope.launch { if (store.mutate { PortalApi.setArchived(server, session, detail.id, value) }) model.back() } }
+                    Text(
+                        if (archived) s.archive.restore else s.archive.archive, color = accent.color, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent.tint()).clickable(enabled = store.loaded && !store.busy) { setArchived(!archived) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                    if (archived) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            s.archive.delete, color = palette.danger, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                            modifier = Modifier.clickable(enabled = store.loaded && !store.busy) { store.error = null; deleting = true }.padding(6.dp),
+                        )
+                    }
                 }
             }
         }
         Line()
+        detail.phoneCall?.let { CallCard(it) }
         // Messages
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (!store.loaded) {
@@ -403,8 +469,19 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
                     Icon(Icons.Default.Close, contentDescription = c.cancelQuote, tint = palette.muted, modifier = Modifier.size(44.dp).clickable { store.quote = null }.padding(12.dp))
                 }
             }
+            InboxRules.phonePause(detail)?.let { until ->
+                Row(Modifier.fillMaxWidth().background(accent.tint(0.08f)).padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(c.phonePaused.replace("{time}", When.time(until)), color = palette.ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Text(
+                        c.keepHuman, color = accent.color, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
+                        modifier = Modifier.clickable(enabled = store.loaded && !store.busy) { scope.launch { store.mutate { PortalApi.setMode(server, session, detail.id, ConversationMode.HUMAN) } } }.padding(8.dp),
+                    )
+                }
+            }
             when {
-                resolved -> Text(c.resolvedHint, color = palette.muted, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                resolved -> Text(if (archived) s.archive.locked else c.resolvedHint, color = palette.muted, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                // Nothing typed here reaches a call, so no composer is offered for one.
+                InboxRules.isCall(detail.channel) -> Text(c.callNoReply, color = palette.muted, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 detail.mode == ConversationMode.AI -> Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.AutoAwesome, null, tint = palette.muted, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
@@ -418,7 +495,7 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
                 }
                 windowClosed -> Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(if (social) c.socialBlocked else c.windowClosed, color = palette.ink, fontWeight = FontWeight.SemiBold)
-                    Text(if (social) c.socialWindowHint else c.windowHint, color = palette.muted, fontSize = 13.sp)
+                    Text(if (InboxRules.needsReconnect(detail)) c.channelAttention else if (social) c.socialWindowHint else c.windowHint, color = palette.muted, fontSize = 13.sp)
                     // A template is the one message WhatsApp Business lets through once the window has closed.
                     if (templatesAllowed) Row(
                         Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(10.dp)).background(accent.color).clickable(enabled = store.loaded && !store.busy) { templateOpen = true }.padding(vertical = 11.dp),
@@ -466,7 +543,7 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
     }
     sheet?.let { which ->
         ThreadSheetView(
-            which, store, server, session, who, templatesAllowed, canBlock = detail.contactId != null && session.has("contacts.manage"),
+            which, store, server, session, who, templatesAllowed, canBlock = detail.contactId != null && !archived && session.has("contacts.manage"),
             onSheet = { sheet = it }, onInsertReply = { draft = it; sheet = null },
             onTemplate = { sheet = null; templateOpen = true }, onBlock = { sheet = null; blocking = true },
             onOpen = { model.openConversation(it) },
@@ -497,12 +574,64 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
             if (allowed) { store.nearBottom = true; store.mutate { PortalApi.replyWithTemplate(server, session, current.id, payload) } } else false
         }
     }
+    if (deleting) {
+        TypedConfirmationSheet(
+            title = s.archive.deleteTitle.replace("{title}", who), detail = s.archive.deleteCopy, warning = s.archive.deleteUltimatum,
+            prompt = s.archive.typeToConfirm, word = s.archive.deleteWord, confirmLabel = s.archive.delete, closeLabel = c.close,
+            busy = store.busy, error = store.error, onClose = { deleting = false },
+        ) { scope.launch { if (store.delete(server, session)) { deleting = false; model.back() } } }
+    }
     val contactId = detail.contactId
     if (blocking && contactId != null) {
         BlockContactSheet(server, session, contactId, who, onExpired = { model.expireSession() }, onClose = { blocking = false }) {
             // A blocked contact's conversations leave the inbox, so the thread is left too.
             blocking = false
             model.back()
+        }
+    }
+}
+
+/** A call as the thread opens with it: who rang, how long it took and what was said in short. */
+@Composable
+private fun CallCard(call: PhoneCall) {
+    val c = ChatStrings.current
+    val accent = LocalAccent.current
+    val palette = accent.palette
+    var expanded by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().background(palette.surface).clickable { expanded = !expanded }.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Default.PhoneInTalk, null, tint = accent.color, modifier = Modifier.size(16.dp))
+            Text(c.callTitle, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text(
+                if (call.endedAt.isNullOrEmpty()) c.callInProgress else "${c.callDuration}: ${Conversations.callDuration(call.durationSeconds)}",
+                color = if (call.endedAt.isNullOrEmpty()) accent.color else palette.muted, fontSize = 12.sp,
+            )
+        }
+        call.caller?.takeIf { it.isNotEmpty() }?.let { Text("${c.callCaller}: $it", color = palette.muted, fontSize = 13.sp) }
+        call.summary?.takeIf { it.isNotEmpty() }?.let { Text("${c.callSummary}: $it", color = palette.ink, fontSize = 13.sp, maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis) }
+    }
+    Line()
+}
+
+@Composable
+private fun BubbleButtons(buttons: List<MessageButton>) {
+    val c = ChatStrings.current
+    val palette = LocalAccent.current.palette
+    Column(Modifier.widthIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        buttons.forEach { button ->
+            val icon = when (button.type) {
+                "URL" -> Icons.Default.OpenInNew
+                "PHONE_NUMBER" -> Icons.Default.Call
+                "COPY_CODE" -> Icons.Default.ContentCopy
+                else -> Icons.AutoMirrored.Filled.Reply
+            }
+            Row(
+                Modifier.clip(RoundedCornerShape(10.dp)).background(palette.surface).border(0.5.dp, palette.line, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(icon, null, tint = palette.muted, modifier = Modifier.size(14.dp))
+                Text(if (button.type == "COPY_CODE") c.copyOfferCode else button.text, color = palette.ink, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -529,7 +658,8 @@ private fun MessageBubble(message: Message, who: String, detail: ConversationDet
     val actionable = InboxRules.canQuote(detail, message, now) || InboxRules.canReact(detail, message)
     val uriHandler = LocalUriHandler.current
     val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = if (outgoing) 18.dp else 5.dp, bottomEnd = if (outgoing) 5.dp else 18.dp)
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start) {
+    val buttons = message.buttons?.filter { it.text.isNotEmpty() || it.type == "COPY_CODE" } ?: emptyList()
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         // A long press opens the same actions as the dots; taps still reach the links and attachments inside.
         val press = if (actionable && !busy) Modifier.combinedClickable(remember { MutableInteractionSource() }, indication = null, onLongClick = { onAction(message) }, onClick = {}) else Modifier
         Column(Modifier.widthIn(min = 94.dp, max = 320.dp).clip(shape).background(bubble).then(press).padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -566,5 +696,7 @@ private fun MessageBubble(message: Message, who: String, detail: ConversationDet
                 reactions.forEach { Text(it, fontSize = 15.sp, modifier = Modifier.clip(RoundedCornerShape(50)).background(palette.surface).padding(horizontal = 7.dp, vertical = 2.dp)) }
             }
         }
+        // What the contact was offered to tap, shown under the message; nothing happens when it is pressed here.
+        if (buttons.isNotEmpty()) BubbleButtons(buttons)
     }
 }

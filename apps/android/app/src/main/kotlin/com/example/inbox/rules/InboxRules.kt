@@ -23,7 +23,12 @@ import java.time.Instant
  * is about to refuse.
  */
 object InboxRules {
-    fun isSocialChannel(channel: String) = channel == "instagram" || channel == "messenger"
+    /** Channels whose reply rules the server reports per thread: the two Meta inboxes and Telegram bots. */
+    fun isSocialChannel(channel: String) = channel == "instagram" || channel == "messenger" || channel == "telegram"
+    /** A phone call is heard and read here; nothing typed can reach it. */
+    fun isCall(channel: String) = channel == "phone"
+    /** A Telegram bot may write to anyone who started it, at any time: no window, only a reason it cannot reply. */
+    private fun hasNoWindow(channel: String) = channel == "telegram"
     fun isWhatsApp(channel: String) = channel == "whatsapp" || channel == "whatsapp_cloud"
 
     private fun windowIsOpen(open: Boolean?, until: String?, now: Instant): Boolean {
@@ -35,6 +40,7 @@ object InboxRules {
     fun isReplyWindowClosed(c: ConversationDetail, now: Instant = Instant.now()): Boolean {
         if (isSocialChannel(c.channel)) {
             if (!c.replyBlockReason.isNullOrEmpty()) return true
+            if (hasNoWindow(c.channel)) return c.humanReplyWindowOpen != true && c.replyWindowOpen != true
             return !windowIsOpen(c.humanReplyWindowOpen, c.humanReplyWindowUntil, now) && !windowIsOpen(c.replyWindowOpen, c.replyWindowUntil, now)
         }
         if (c.channel != "whatsapp_cloud") return false
@@ -44,7 +50,18 @@ object InboxRules {
     }
 
     fun canReply(c: ConversationDetail, now: Instant = Instant.now()): Boolean =
-        c.status != ConversationStatus.RESOLVED && c.mode == ConversationMode.HUMAN && !isReplyWindowClosed(c, now)
+        !isCall(c.channel) && c.status != ConversationStatus.RESOLVED && c.mode == ConversationMode.HUMAN && !isReplyWindowClosed(c, now)
+
+    /** The channel's connection is what stops replies, so waiting for a message will not help: someone has to reconnect it. */
+    fun needsReconnect(c: ConversationDetail): Boolean =
+        isSocialChannel(c.channel) && (c.replyBlockReason == "channel_disconnected" || c.replyBlockReason == "authorization_expired")
+
+    /**
+     * Until when the assistant stays quiet because someone answered from the
+     * business's own phone. Only an open thread in human hands shows it.
+     */
+    fun phonePause(c: ConversationDetail): String? =
+        c.phonePauseUntil?.takeIf { it.isNotEmpty() && c.mode == ConversationMode.HUMAN && c.status != ConversationStatus.RESOLVED }
 
     fun capabilities(c: ConversationDetail): ChannelCapabilities {
         if (isSocialChannel(c.channel)) return c.channelCapabilities ?: ChannelCapabilities()
@@ -64,7 +81,7 @@ object InboxRules {
 
     /** The approved human window is open but the automated one is not. */
     fun humanWindowOnly(c: ConversationDetail, now: Instant = Instant.now()): Boolean =
-        isSocialChannel(c.channel) && !isReplyWindowClosed(c, now) && !windowIsOpen(c.replyWindowOpen, c.replyWindowUntil, now)
+        isSocialChannel(c.channel) && !hasNoWindow(c.channel) && !isReplyWindowClosed(c, now) && !windowIsOpen(c.replyWindowOpen, c.replyWindowUntil, now)
 
     /** The label key and icon for a delivery state the channel reported. */
     fun delivery(status: String?): Pair<String, ImageVector>? {
@@ -98,6 +115,13 @@ object InboxRules {
         for ((key, value) in values) if (value.isNotEmpty()) result = result.replace("{$key}", value)
         return result
     }
+
+    /** A destructive action goes through only once its word has been typed, whatever the case or the spaces around it. */
+    fun confirms(typed: String, word: String): Boolean = typed.trim().equals(word.trim(), ignoreCase = true)
+
+    /** A stored summary as its points, without the bullet the model put in front of each. */
+    fun summaryLines(summary: String?): List<String> =
+        (summary ?: "").split("\n").map { it.replace(Regex("^\\s*[-*•]\\s*"), "").trim() }.filter { it.isNotEmpty() }
 
     /** A row's time follows the customer's message, never an operator action. */
     fun timestamp(c: Conversation): String = listOfNotNull(c.lastInboundAt, c.createdAt, c.updatedAt).firstOrNull { it.isNotEmpty() } ?: ""

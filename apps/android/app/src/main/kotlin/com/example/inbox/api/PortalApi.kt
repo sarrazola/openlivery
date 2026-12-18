@@ -16,6 +16,8 @@ object PortalApi {
 
     data class ConversationFilters(
         val status: ConversationStatus? = null,
+        /** The archive is its own inbox: asking for it replaces the status. */
+        val archived: Boolean = false,
         val mode: ConversationMode? = null,
         val assignee: String? = null,
         val team: String? = null,
@@ -29,7 +31,7 @@ object PortalApi {
     /** Only advertised filters are sent; the server owns unread and assignment semantics. */
     fun conversationQuery(o: ConversationFilters): String {
         val items = ArrayList<String>()
-        o.status?.let { items.add("status=${it.name.lowercase()}") }
+        if (o.archived) items.add("archived=1") else o.status?.let { items.add("status=${it.name.lowercase()}") }
         o.mode?.let { items.add("mode=${it.name.lowercase()}") }
         o.assignee?.takeIf { it.isNotEmpty() }?.let { items.add("assignee=${q(it)}") }
         o.team?.takeIf { it.isNotEmpty() }?.let { items.add("team=${q(it)}") }
@@ -74,6 +76,10 @@ object PortalApi {
     @Serializable private data class ReplyBody(val content: String, val quotedMessageId: String?)
     @Serializable private data class ReactionBody(val emoji: String)
     @Serializable private data class AvailabilityBody(val availability: Availability)
+    @Serializable private data class ArchiveBody(val archived: Boolean)
+    @Serializable private data class SelectionBody(val ids: List<String>)
+    @Serializable private data class SummaryBody(val language: String)
+    @Serializable private data class MergeBody(val primaryContactId: String)
 
     suspend fun setMode(server: String, session: Session, id: String, mode: ConversationMode) =
         change(server, session, id, "mode", "PATCH", ApiClient.encode(ModeBody(mode)))
@@ -87,6 +93,29 @@ object PortalApi {
 
     suspend fun setTeam(server: String, session: Session, id: String, teamId: String?) =
         change(server, session, id, "team", "PATCH", explicit.encodeToString(TeamBody.serializer(), TeamBody(teamId)))
+
+    /** Archiving takes a resolved conversation out of the inbox; restoring puts it back among the resolved. */
+    suspend fun setArchived(server: String, session: Session, id: String, archived: Boolean) =
+        change(server, session, id, "archive", "PATCH", ApiClient.encode(ArchiveBody(archived)))
+
+    /** Removes the conversation with its messages and attachments. Final. */
+    suspend fun deleteConversation(server: String, session: Session, id: String) =
+        ApiClient.requestVoid(server, portal(session, "/conversations/${enc(id)}"), "DELETE", token = session.token)
+
+    suspend fun archiveResolved(server: String, session: Session): BulkResult =
+        ApiClient.request(server, portal(session, "/conversations/archive-resolved"), BulkResult.serializer(), "POST", token = session.token)
+
+    /** Deletes the given archived conversations, or all of them without a selection. */
+    suspend fun deleteArchived(server: String, session: Session, ids: List<String>? = null): BulkResult =
+        ApiClient.request(server, portal(session, "/conversations/delete-archived"), BulkResult.serializer(), "POST", ids?.let { ApiClient.encode(SelectionBody(it)) }, session.token)
+
+    /** The stored summary; reading never writes one. */
+    suspend fun conversationSummary(server: String, session: Session, id: String): ConversationSummary =
+        ApiClient.request(server, portal(session, "/conversations/${enc(id)}/summary"), ConversationSummary.serializer(), token = session.token)
+
+    /** Writes the summary again, in the reader's language. Runs the model, so only on request. */
+    suspend fun summarize(server: String, session: Session, id: String, language: String): ConversationSummary =
+        ApiClient.request(server, portal(session, "/conversations/${enc(id)}/summary"), ConversationSummary.serializer(), "POST", ApiClient.encode(SummaryBody(language)), session.token)
 
     suspend fun markRead(server: String, session: Session, id: String) =
         ApiClient.requestVoid(server, portal(session, "/conversations/${enc(id)}/read"), "POST", token = session.token)
@@ -123,20 +152,57 @@ object PortalApi {
     suspend fun updateTeam(server: String, session: Session, id: String, team: TeamUpdate): Team =
         ApiClient.request(server, portal(session, "/teams/${enc(id)}"), Team.serializer(), "PATCH", ApiClient.encode(team), session.token)
 
-    data class ReportFilters(val from: String, val to: String, val tzOffset: Int, val channel: String? = null, val teamId: String? = null)
+    suspend fun deleteTeam(server: String, session: Session, id: String) =
+        ApiClient.requestVoid(server, portal(session, "/teams/${enc(id)}"), "DELETE", token = session.token)
 
-    suspend fun report(server: String, session: Session, f: ReportFilters): PortalReport {
+    data class ReportFilters(val from: String, val to: String, val tzOffset: Int, val channel: String? = null, val teamId: String? = null, val assigneeId: String? = null)
+
+    /** What narrows the conversations list on top of the report's own filters. */
+    data class ReportListFilters(val status: String? = null, val mode: String? = null, val search: String = "", val limit: Int = 50, val offset: Int = 0)
+
+    fun reportQuery(f: ReportFilters): String {
         val items = arrayListOf("from=${q(f.from)}", "to=${q(f.to)}", "tz_offset=${f.tzOffset}")
         f.channel?.takeIf { it.isNotEmpty() }?.let { items.add("channel=${q(it)}") }
+        f.assigneeId?.takeIf { it.isNotEmpty() }?.let { items.add("assignee_id=${q(it)}") }
         f.teamId?.takeIf { it.isNotEmpty() }?.let { items.add("team_id=${q(it)}") }
-        return ApiClient.request(server, portal(session, "/reports?" + items.joinToString("&")), PortalReport.serializer(), token = session.token)
+        return "?" + items.joinToString("&")
     }
+
+    /** The list groups days by a named zone, where the summary takes an offset. */
+    fun reportConversationsQuery(f: ReportFilters, o: ReportListFilters, zone: String): String {
+        val items = arrayListOf("from=${q(f.from)}", "to=${q(f.to)}")
+        if (zone.isNotEmpty()) items.add("tz=${q(zone)}")
+        f.channel?.takeIf { it.isNotEmpty() }?.let { items.add("channel=${q(it)}") }
+        o.status?.takeIf { it.isNotEmpty() }?.let { items.add("status=${q(it)}") }
+        o.mode?.takeIf { it.isNotEmpty() }?.let { items.add("mode=${q(it)}") }
+        f.assigneeId?.takeIf { it.isNotEmpty() }?.let { items.add("assignee_id=${q(it)}") }
+        f.teamId?.takeIf { it.isNotEmpty() }?.let { items.add("team_id=${q(it)}") }
+        o.search.trim().takeIf { it.isNotEmpty() }?.let { items.add("q=${q(it)}") }
+        items.add("limit=${o.limit.coerceIn(1, 200)}")
+        items.add("offset=${o.offset.coerceAtLeast(0)}")
+        return "?" + items.joinToString("&")
+    }
+
+    suspend fun report(server: String, session: Session, f: ReportFilters): PortalReport =
+        ApiClient.request(server, portal(session, "/reports" + reportQuery(f)), PortalReport.serializer(), token = session.token)
+
+    /** The conversations that started in the range, one row each. */
+    suspend fun reportConversations(server: String, session: Session, f: ReportFilters, o: ReportListFilters, zone: String = java.time.ZoneId.systemDefault().id): ReportConversationPage =
+        ApiClient.request(server, portal(session, "/reports/conversations" + reportConversationsQuery(f, o, zone)), ReportConversationPage.serializer(), token = session.token)
 
     suspend fun channels(server: String, session: Session): List<PortalChannel> =
         ApiClient.request(server, portal(session, "/channels"), ListSerializer(PortalChannel.serializer()), token = session.token)
 
     suspend fun templates(server: String, session: Session): List<Template> =
         ApiClient.request(server, portal(session, "/templates"), ListSerializer(Template.serializer()), token = session.token)
+
+    /** Submits a template for review. */
+    suspend fun createTemplate(server: String, session: Session, template: TemplateCreate): Template =
+        ApiClient.request(server, portal(session, "/templates"), Template.serializer(), "POST", ApiClient.encode(template), session.token)
+
+    /** Stores the sample file a media header is reviewed with and returns its handle. */
+    suspend fun uploadTemplateSample(server: String, session: Session, file: OutgoingFile): String =
+        ApiClient.upload(server, portal(session, "/templates/samples"), session.token, file, "", TemplateSampleOut.serializer()).handle
 
     suspend fun deleteTemplate(server: String, session: Session, name: String) =
         ApiClient.requestVoid(server, portal(session, "/templates/${enc(name)}"), "DELETE", token = session.token)
@@ -175,6 +241,18 @@ object PortalApi {
     suspend fun updateContact(server: String, session: Session, id: String, contact: ContactUpdate): Contact =
         ApiClient.request(server, portal(session, "/contacts/${enc(id)}"), Contact.serializer(), "PATCH", contact.toJson(), session.token)
 
+    /** Folds the contact into `primaryId` and returns the one that stays. */
+    suspend fun mergeContact(server: String, session: Session, id: String, primaryId: String): Contact =
+        ApiClient.request(server, portal(session, "/contacts/${enc(id)}/merge"), Contact.serializer(), "POST", ApiClient.encode(MergeBody(primaryId)), session.token)
+
+    /** Removes the contact and every conversation with them. Final. */
+    suspend fun deleteContact(server: String, session: Session, id: String) =
+        ApiClient.requestVoid(server, portal(session, "/contacts/${enc(id)}"), "DELETE", token = session.token)
+
+    /** Every field a contact of this client has, the built-in ones included. */
+    suspend fun contactFields(server: String, session: Session): List<ContactField> =
+        ApiClient.request(server, portal(session, "/contact-fields"), ListSerializer(ContactField.serializer()), token = session.token)
+
     /** Whether the contact can also be blocked on WhatsApp itself right now. */
     suspend fun contactBlockOptions(server: String, session: Session, id: String): ContactBlockOptions =
         ApiClient.request(server, portal(session, "/contacts/${enc(id)}/block"), ContactBlockOptions.serializer(), token = session.token)
@@ -185,21 +263,31 @@ object PortalApi {
     suspend fun setContactBlocked(server: String, session: Session, id: String, blocked: Boolean, hard: Boolean = false): Contact =
         ApiClient.request(server, portal(session, "/contacts/${enc(id)}/block"), Contact.serializer(), "POST", ApiClient.encode(BlockBody(blocked, hard)), session.token)
 
-    /** Reaching out first on the bridge: a free text message that opens a case assigned to the sender. */
-    suspend fun startWhatsAppConversation(server: String, session: Session, contactId: String, text: String): ConversationDetail =
-        ApiClient.request(server, portal(session, "/contacts/${enc(contactId)}/conversations"), ConversationDetail.serializer(), "POST",
-            ApiClient.json.encodeToString(StartText.serializer(), StartText("whatsapp", text)), session.token)
+    /** Reaching out first: the message opens a case assigned to the sender. */
+    suspend fun startConversation(server: String, session: Session, contactId: String, start: ConversationStart): ConversationDetail =
+        ApiClient.request(server, portal(session, "/contacts/${enc(contactId)}/conversations"), ConversationDetail.serializer(), "POST", ApiClient.encode(start), session.token)
 
-    @Serializable private data class StartText(val channel: String, val text: String)
+    fun contactsQuery(search: String?, tag: String?, limit: Int, offset: Int): String {
+        val items = ArrayList<String>()
+        search?.trim()?.takeIf { it.isNotEmpty() }?.let { items.add("search=${q(it)}") }
+        tag?.takeIf { it.isNotEmpty() }?.let { items.add("tag=${q(it)}") }
+        items.add("limit=${limit.coerceIn(1, 200)}")
+        items.add("offset=${offset.coerceAtLeast(0)}")
+        return "?" + items.joinToString("&")
+    }
 
-    suspend fun contacts(server: String, session: Session, search: String?, limit: Int, offset: Int): List<Contact> =
-        ApiClient.request(server, portal(session, "/contacts${conversationQuery(ConversationFilters(search = search, limit = limit, offset = offset))}"), ListSerializer(Contact.serializer()), token = session.token)
+    suspend fun contacts(server: String, session: Session, search: String?, limit: Int, offset: Int, tag: String? = null): List<Contact> =
+        ApiClient.request(server, portal(session, "/contacts" + contactsQuery(search, tag, limit, offset)), ListSerializer(Contact.serializer()), token = session.token)
 
     suspend fun contact(server: String, session: Session, id: String): Contact =
         ApiClient.request(server, portal(session, "/contacts/${enc(id)}"), Contact.serializer(), token = session.token)
 
-    suspend fun contactConversations(server: String, session: Session, id: String): List<Conversation> =
-        ApiClient.request(server, portal(session, "/contacts/${enc(id)}/conversations"), ListSerializer(Conversation.serializer()), token = session.token)
+    /** A contact's cases, newest first; `since` and `until` are days, both included, by when the case started. */
+    suspend fun contactConversations(server: String, session: Session, id: String, since: String? = null, until: String? = null): List<Conversation> {
+        val items = listOfNotNull(since?.takeIf { it.isNotEmpty() }?.let { "since=${q(it)}" }, until?.takeIf { it.isNotEmpty() }?.let { "until=${q(it)}" })
+        val query = if (items.isEmpty()) "" else "?" + items.joinToString("&")
+        return ApiClient.request(server, portal(session, "/contacts/${enc(id)}/conversations$query"), ListSerializer(Conversation.serializer()), token = session.token)
+    }
 
     /** Tell the server where to reach this install. */
     suspend fun registerDevice(server: String, session: Session, device: DeviceRegistration): DeviceOut =

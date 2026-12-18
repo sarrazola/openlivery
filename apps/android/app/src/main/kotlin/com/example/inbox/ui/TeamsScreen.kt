@@ -17,7 +17,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -146,13 +152,19 @@ fun TeamEditor(model: AppModel, team: Team?, onDone: () -> Unit) {
     var isDefault by remember { mutableStateOf(team?.isDefault ?: false) }
     var members by remember { mutableStateOf<List<PortalMember>>(emptyList()) }
     var saving by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { members = runCatching { PortalApi.members(server, session) }.getOrDefault(emptyList()) }
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        TopBar(if (team == null) s.newTeam else s.editTeam, s.cancel, onBack = { if (!saving) onDone() })
+        TopBar(
+            if (team == null) s.newTeam else s.editTeam, s.cancel, onBack = { if (!saving) onDone() },
+            trailing = if (team != null && session.has("teams.manage")) {
+                { Icon(Icons.Default.Delete, contentDescription = s.deleteTeam, tint = palette.danger, modifier = Modifier.size(44.dp).clickable(enabled = !saving) { confirmDelete = true }.padding(11.dp)) }
+            } else null,
+        )
         Line()
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             error?.let { Text(it, color = palette.danger) }
@@ -204,5 +216,30 @@ fun TeamEditor(model: AppModel, team: Team?, onDone: () -> Unit) {
             }
             Spacer(Modifier.height(20.dp))
         }
+    }
+    if (confirmDelete && team != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(s.deleteTitle.replace("{name}", team.name)) }, text = { Text(s.deleteDescription) },
+            confirmButton = {
+                TextButton({
+                    confirmDelete = false
+                    scope.launch {
+                        saving = true; error = null
+                        try {
+                            PortalApi.deleteTeam(server, session, team.id)
+                            onDone()
+                        } catch (failure: CancellationException) {
+                            throw failure
+                        } catch (failure: ApiException) {
+                            if (failure.isUnauthorized) model.expireSession()
+                            error = failure.message
+                        } catch (failure: Exception) { error = s.saveFailed }
+                        saving = false
+                    }
+                }) { Text(s.deleteConfirm, color = palette.danger) }
+            },
+            dismissButton = { TextButton({ confirmDelete = false }) { Text(s.cancel) } },
+        )
     }
 }

@@ -20,8 +20,22 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Summarize
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.example.inbox.api.ApiException
+import com.example.inbox.api.ConversationSummary
+import com.example.inbox.localization.AppLocale
+import kotlinx.coroutines.CancellationException
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -44,6 +58,7 @@ import com.example.inbox.api.Message
 import com.example.inbox.api.PortalApi
 import com.example.inbox.api.Session
 import com.example.inbox.localization.ChatStrings
+import com.example.inbox.localization.ContactsStrings
 import com.example.inbox.localization.Strings
 import com.example.inbox.rules.Conversations
 import com.example.inbox.rules.DialCodes
@@ -53,7 +68,7 @@ import java.time.Instant
 import kotlinx.coroutines.launch
 
 /** What a thread can raise over itself; one is up at a time. */
-enum class ThreadSheet { DETAILS, ASSIGNEE, TEAM, MEDIA, CANNED }
+enum class ThreadSheet { DETAILS, ASSIGNEE, TEAM, MEDIA, CANNED, SUMMARY }
 
 /**
  * The thread's details and the lists it opens: who has the conversation, its
@@ -74,12 +89,14 @@ fun ThreadSheetView(
     val resolved = detail.status == ConversationStatus.RESOLVED
     val title = when (which) {
         ThreadSheet.DETAILS -> c.details; ThreadSheet.ASSIGNEE -> c.assignee; ThreadSheet.TEAM -> c.team
-        ThreadSheet.MEDIA -> c.shared; ThreadSheet.CANNED -> c.canned
+        ThreadSheet.MEDIA -> c.shared; ThreadSheet.CANNED -> c.canned; ThreadSheet.SUMMARY -> c.summaryTitle
     }
+    // The shared files and the summary do not wait on the thread's context, so its spinner and failure are not theirs.
+    val usesContext = which != ThreadSheet.MEDIA && which != ThreadSheet.SUMMARY
     fun reload() { scope.launch { if (which == ThreadSheet.CANNED) store.loadCanned(server, session) else store.loadContext(server, session) } }
 
     SheetScaffold(title, c.close, closeEnabled = !store.busy, onClose = { onSheet(null) }) {
-        if (store.contextLoading && which != ThreadSheet.MEDIA) {
+        if (store.contextLoading && usesContext) {
             Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent.color, strokeWidth = 2.dp, modifier = Modifier.size(22.dp)) }
         }
         when (which) {
@@ -87,19 +104,26 @@ fun ThreadSheetView(
                 Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Avatar(who, 70.dp, 24.dp, 26)
                     Text(who, color = palette.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                    Text("${Conversations.channelLabel(detail.channel)} · ${if (resolved) c.resolved else c.open}", color = palette.muted)
+                    Text(listOfNotNull(Conversations.channelLabel(detail.channel), detail.accountLabel?.takeIf { it.isNotEmpty() }, if (resolved) c.resolved else c.open).joinToString(" · "), color = palette.muted, textAlign = TextAlign.Center)
+                    Conversations.acquisitionKind(detail.acquisition)?.let { kind ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.Campaign, null, tint = palette.muted, modifier = Modifier.size(16.dp))
+                            Text(listOfNotNull(if (kind == "post") c.fromPost else c.fromAd, Conversations.acquisitionDetail(detail.acquisition)).joinToString(" · "), color = palette.muted, fontSize = 13.sp, maxLines = 2, textAlign = TextAlign.Center)
+                        }
+                    }
                     store.contact?.let { BlockedBadge(it) }
                 }
                 val changeable = !resolved && !store.busy && !store.contextLoading
                 SheetRow(Icons.Default.Person, c.assignee, subtitle = detail.assigneeName ?: if (detail.mode == ConversationMode.AI) c.agent else c.unassigned, enabled = changeable) { onSheet(ThreadSheet.ASSIGNEE) }
                 SheetRow(Icons.Default.Groups, c.team, subtitle = detail.teamName ?: c.noTeam, enabled = changeable) { onSheet(ThreadSheet.TEAM) }
                 SheetRow(Icons.Default.PhotoLibrary, c.shared) { onSheet(ThreadSheet.MEDIA) }
+                SheetRow(Icons.Default.Summarize, c.summarize) { onSheet(ThreadSheet.SUMMARY) }
                 if (templatesAllowed) SheetRow(Icons.Default.Description, c.sendTemplate, enabled = !store.busy, onClick = onTemplate)
                 val contact = store.contact
                 // Blocking is offered on the contact the server returned, so one already blocked never shows it.
                 if (canBlock && contact?.isBlocked == false) SheetRow(Icons.Default.Block, c.blockContact, danger = true, enabled = !store.busy, onClick = onBlock)
                 if (contact != null) LinkedContact(contact, store, server, session, who, onOpen = { onSheet(null); onOpen(it) })
-                else store.contactPhone(detail)?.let { Text("${c.phone}: ${DialCodes.format(it)}", color = palette.muted, modifier = Modifier.padding(vertical = 8.dp)) }
+                else store.contactPhone(detail)?.let { PhoneLine(it, Modifier.padding(vertical = 8.dp)) }
             }
             ThreadSheet.ASSIGNEE -> store.members.forEach { member ->
                 val name = member.name.ifEmpty { member.email } + if (member.id == session.userId) " (${c.me})" else ""
@@ -144,9 +168,106 @@ fun ThreadSheetView(
                 }
                 if (!store.contextLoading && store.canned.isEmpty() && store.contextError == null) Text(c.noCanned, color = palette.muted, modifier = Modifier.padding(12.dp))
             }
+            ThreadSheet.SUMMARY -> SummaryContent(detail.id, server, session) { store.onExpired?.invoke() }
         }
-        if (which != ThreadSheet.MEDIA) store.contextError?.let { ErrorNotice(it, c.retry) { reload() } }
+        if (usesContext) store.contextError?.let { ErrorNotice(it, c.retry) { reload() } }
         if (!store.busy && (which == ThreadSheet.TEAM || which == ThreadSheet.ASSIGNEE)) store.error?.let { Text(it, color = palette.danger, modifier = Modifier.padding(10.dp)) }
+    }
+}
+
+/**
+ * The conversation's summary, for the team only.
+ *
+ * Reading the stored one is free. Writing one is a model call, so it happens
+ * only when the person asked for it: by opening this from "Summarize" when
+ * nothing is stored yet, or by tapping Update on one that new messages have
+ * overtaken. A stored summary is shown as it is, never rewritten on its own.
+ */
+@Composable
+private fun ColumnScope.SummaryContent(conversationId: String, server: String, session: Session, onExpired: () -> Unit) {
+    val c = ChatStrings.current
+    val accent = LocalAccent.current
+    val palette = accent.palette
+    val scope = rememberCoroutineScope()
+    var data by remember { mutableStateOf<ConversationSummary?>(null) }
+    var reading by remember { mutableStateOf(true) }
+    var writing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun report(failure: Exception) {
+        if (failure is ApiException && failure.isUnauthorized) onExpired()
+        error = (failure as? ApiException)?.message ?: c.summaryFailed
+    }
+    suspend fun write() {
+        if (writing) return
+        writing = true
+        error = null
+        try {
+            data = PortalApi.summarize(server, session, conversationId, AppLocale.languageCode)
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            report(failure)
+        } finally {
+            writing = false
+        }
+    }
+    suspend fun read() {
+        reading = true
+        error = null
+        try {
+            val stored = PortalApi.conversationSummary(server, session, conversationId)
+            data = stored
+            reading = false
+            // Nothing stored yet: opening this was the request to write one.
+            if (stored.summary.isNullOrEmpty()) write()
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            report(failure)
+        } finally {
+            reading = false
+        }
+    }
+    LaunchedEffect(conversationId) { read() }
+
+    val lines = InboxRules.summaryLines(data?.summary)
+    if (reading || writing) Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(color = accent.color, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+        if (writing) Text(c.summaryWriting, color = palette.muted)
+    }
+    error?.let { ErrorNotice(it, c.retry) { scope.launch { if (data == null) read() else write() } } }
+    if (!writing && lines.isNotEmpty()) {
+        val current = data
+        current?.summaryAt?.let { at ->
+            val counted = c.summaryMeta.replace("{count}", current.messageCount.toString()).replace("{when}", "${When.shortDate(at)} ${When.time(at)}")
+            Text(listOfNotNull(current.summaryBy?.takeIf { it.isNotEmpty() }, counted).joinToString(" · "), color = palette.muted, fontSize = 12.sp)
+        }
+        SelectionContainer {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                lines.forEach { line ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("•", color = accent.color)
+                        Text(line, color = palette.ink, fontSize = 15.sp)
+                    }
+                }
+            }
+        }
+        if (current?.stale == true) {
+            Text(c.summaryStale, color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+            SheetRow(Icons.Default.Refresh, c.summaryUpdate) { scope.launch { write() } }
+        }
+        Text(c.summaryPrivate, color = palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
+    }
+}
+
+/** The contact's number as the sheet reads it, with a way to copy it in international form. */
+@Composable
+private fun PhoneLine(phone: String, modifier: Modifier = Modifier) {
+    val cs = ContactsStrings.current
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text("${ChatStrings.current.phone}: ${DialCodes.format(phone)}", color = LocalAccent.current.palette.muted)
+        CopyButton(DialCodes.international(phone), cs.copyPhone, cs.copied)
     }
 }
 
@@ -156,13 +277,23 @@ private fun ColumnScope.LinkedContact(contact: Contact, store: ChatStore, server
     val c = ChatStrings.current
     val palette = LocalAccent.current.palette
     val scope = rememberCoroutineScope()
-    val dirty = store.contactName != contact.name || store.contactEmail != (contact.email ?: "") || store.contactNotes != contact.notes
+    val saved = contact.attributes ?: emptyMap()
+    val dirty = store.contactName != contact.name || store.contactEmail != (contact.email ?: "") || store.contactNotes != contact.notes ||
+        store.fields.any { (store.contactAttributes[it.key] ?: "").trim() != (saved[it.key] ?: "") }
     SectionTitle(c.contact, Modifier.padding(top = 14.dp))
-    store.contactPhone(store.detail)?.let { Text("${c.phone}: ${DialCodes.format(it)}", color = palette.muted) }
+    store.contactPhone(store.detail)?.let { PhoneLine(it) }
     FieldLabel(c.name)
     FormTextField(store.contactName, { store.contactName = it }, enabled = !store.busy)
-    FieldLabel(c.email)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        FieldLabel(c.email, Modifier.weight(1f))
+        // The stored address, not what is being typed below.
+        contact.email?.trim()?.takeIf { it.isNotEmpty() }?.let { CopyButton(it, ContactsStrings.current.copyEmail, ContactsStrings.current.copied) }
+    }
     FormTextField(store.contactEmail, { store.contactEmail = it }, enabled = !store.busy, keyboard = KeyboardType.Email)
+    store.fields.forEach { field ->
+        FieldLabel(field.label.ifEmpty { field.key })
+        FormTextField(store.contactAttributes[field.key] ?: "", { store.contactAttributes = store.contactAttributes + (field.key to it) }, enabled = !store.busy, keyboard = fieldKeyboard(field.kind))
+    }
     FieldLabel(c.notes)
     FormTextField(store.contactNotes, { store.contactNotes = it }, multiline = true, enabled = !store.busy)
     Text(c.notesHint, color = palette.muted, fontSize = 12.sp)

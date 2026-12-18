@@ -111,7 +111,7 @@ struct Strings {
         archive: Archive(
             title: "Archived", open: "Archived conversations", back: "Back to inbox", empty: "No archived conversations",
             archiveAll: "Archive all resolved", archiveAllTitle: "Archive every resolved conversation?",
-            archiveAllCopy: "{count} conversations leave this inbox and move to Archived, where you can restore or delete them. Reports keep counting them.",
+            archiveAllCopy: "Every resolved conversation ({count}) leaves this inbox and moves to Archived, where you can restore or delete them. Reports keep counting them.",
             deleteAll: "Delete all archived", deleteAllTitle: "Delete every archived conversation?",
             deleteAllCopy: "Archived conversations to remove: {count}. Their messages and attachments are removed from the database with them.",
             archive: "Archive", restore: "Restore", delete: "Delete", badge: "Archived", locked: "This conversation is archived.",
@@ -200,7 +200,7 @@ struct Strings {
         archive: Archive(
             title: "Archivadas", open: "Conversaciones archivadas", back: "Volver a la bandeja", empty: "No hay conversaciones archivadas",
             archiveAll: "Archivar todas las resueltas", archiveAllTitle: "¿Archivar todas las conversaciones resueltas?",
-            archiveAllCopy: "{count} conversaciones salen de esta bandeja y pasan a Archivadas, donde puedes restaurarlas o eliminarlas. Los reportes las siguen contando.",
+            archiveAllCopy: "Todas las conversaciones resueltas ({count}) salen de esta bandeja y pasan a Archivadas, donde puedes restaurarlas o eliminarlas. Los reportes las siguen contando.",
             deleteAll: "Eliminar todas las archivadas", deleteAllTitle: "¿Eliminar todas las conversaciones archivadas?",
             deleteAllCopy: "Conversaciones archivadas que se borran: {count}. Sus mensajes y adjuntos se borran de la base de datos con ellas.",
             archive: "Archivar", restore: "Restaurar", delete: "Eliminar", badge: "Archivada", locked: "Esta conversación está archivada.",

@@ -23,7 +23,13 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Chat
@@ -39,6 +45,9 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.PhoneInTalk
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,11 +85,14 @@ import kotlinx.coroutines.launch
 /** Loads, filters, pages and polls the list. */
 class ConversationsStore {
     enum class Folder { ALL, UNREAD, MINE, AI }
+    /** The three lists a conversation can be in; the archive is one of them, not a filter over the others. */
+    enum class Inbox { OPEN, RESOLVED, ARCHIVED }
 
     var items by mutableStateOf<List<Conversation>>(emptyList())
     var summary by mutableStateOf<InboxSummary?>(null)
     var teams by mutableStateOf<List<Team>>(emptyList())
-    var status by mutableStateOf(ConversationStatus.OPEN)
+    var inbox by mutableStateOf(Inbox.OPEN)
+        private set
     var folder by mutableStateOf(Folder.ALL)
     var team by mutableStateOf("")
     var channel by mutableStateOf("")
@@ -91,6 +103,8 @@ class ConversationsStore {
     var loadingMore by mutableStateOf(false)
     var hasMore by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    var bulkBusy by mutableStateOf(false)
+    var bulkError by mutableStateOf<String?>(null)
     var onExpired: (() -> Unit)? = null
     /** False while the app is in the background: the poll waits instead of asking. */
     var foreground = true
@@ -113,13 +127,18 @@ class ConversationsStore {
     /** Changing any of these shows another list. */
     val filterKey: String get() = "$scopeKey|$query"
     /** The filter without the search text. */
-    private val scopeKey: String get() = "${status.name}|$folder|$team|$channel"
+    private val scopeKey: String get() = "${inbox.name}|$folder|$team|$channel"
 
-    /** Open and resolved are two inboxes: each starts on its whole list. */
-    fun show(next: ConversationStatus) {
-        if (next == status) return
+    /** Open, resolved and archived are separate inboxes: each starts on its whole list. */
+    fun show(next: Inbox) {
+        if (next == inbox) return
         folder = Folder.ALL
-        status = next
+        inbox = next
+    }
+
+    /** Drops what was remembered of these inboxes, after an action that moved their rows elsewhere. */
+    private fun forget(inboxes: List<Inbox>) {
+        pages.keys.filter { key -> inboxes.any { key.startsWith("${it.name}|") } }.forEach { pages.remove(it) }
     }
 
     private fun remember(key: String, page: Page) {
@@ -131,7 +150,8 @@ class ConversationsStore {
     fun clearFilters() { search = ""; folder = Folder.ALL; team = ""; channel = "" }
 
     private fun filters(limit: Int, offset: Int) = PortalApi.ConversationFilters(
-        status = status, mode = if (folder == Folder.AI) ConversationMode.AI else null,
+        status = if (inbox == Inbox.RESOLVED) ConversationStatus.RESOLVED else ConversationStatus.OPEN, archived = inbox == Inbox.ARCHIVED,
+        mode = if (folder == Folder.AI) ConversationMode.AI else null,
         assignee = if (folder == Folder.MINE) "me" else null, team = team.ifEmpty { null },
         unread = folder == Folder.UNREAD, channel = channel.ifEmpty { null }, search = query.ifEmpty { null }, limit = limit, offset = offset,
     )
@@ -221,6 +241,32 @@ class ConversationsStore {
         }
     }
 
+    private suspend fun bulk(server: String, session: Session, touching: List<Inbox>, action: suspend () -> Unit): Boolean {
+        if (bulkBusy) return false
+        bulkBusy = true
+        bulkError = null
+        return try {
+            action()
+            forget(touching)
+            load(server, session, reset = true)
+            true
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            if (failure is ApiException && failure.isUnauthorized) onExpired?.invoke()
+            bulkError = (failure as? ApiException)?.message ?: Strings.current.errors.generic
+            false
+        } finally {
+            bulkBusy = false
+        }
+    }
+
+    suspend fun archiveResolved(server: String, session: Session): Boolean =
+        bulk(server, session, listOf(Inbox.RESOLVED, Inbox.ARCHIVED)) { PortalApi.archiveResolved(server, session) }
+
+    suspend fun deleteArchived(server: String, session: Session): Boolean =
+        bulk(server, session, listOf(Inbox.ARCHIVED)) { PortalApi.deleteArchived(server, session) }
+
     suspend fun toggleAvailability(server: String, session: Session) {
         if (availabilityBusy) return
         availabilityBusy = true
@@ -249,6 +295,11 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
     val server = model.server
     val scope = rememberCoroutineScope()
     var filtersOpen by remember { mutableStateOf(false) }
+    var confirmArchiveAll by remember { mutableStateOf(false) }
+    var confirmDeleteAll by remember { mutableStateOf(false) }
+    val archive = store.inbox == ConversationsStore.Inbox.ARCHIVED
+    // A bulk action takes the whole inbox, so it is only offered while the whole inbox is what is on screen.
+    val canBulk = session.has("inbox.delete") && store.query.isEmpty() && !store.filterActive
 
     LaunchedEffect(store.filterKey, session.token) {
         store.onExpired = { model.expireSession() }
@@ -256,6 +307,7 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
     }
     LaunchedEffect(foreground) { store.foreground = foreground; if (foreground && store.loaded) store.load(server, session, reset = true) }
     LaunchedEffect(model.inboxPath.size) { if (model.inboxPath.isEmpty() && store.loaded) store.load(server, session, reset = true) }
+    BackHandler(enabled = archive) { store.show(ConversationsStore.Inbox.OPEN) }
 
     Column(Modifier.fillMaxSize().background(palette.surface).statusBarsPadding()) {
         // Header
@@ -276,9 +328,12 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SearchField(store.search, s.inbox.search, { store.search = it })
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(palette.canvas).padding(3.dp)) {
-                    Segment("${s.inbox.open} ${store.summary?.open ?: ""}".trim(), store.status == ConversationStatus.OPEN, Modifier.weight(1f)) { store.show(ConversationStatus.OPEN) }
-                    Segment("${s.inbox.resolved} ${store.summary?.resolved ?: ""}".trim(), store.status == ConversationStatus.RESOLVED, Modifier.weight(1f)) { store.show(ConversationStatus.RESOLVED) }
+                if (archive) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.archive.back, tint = accent.color, modifier = Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).clickable { store.show(ConversationsStore.Inbox.OPEN) }.padding(8.dp))
+                    Text(listOfNotNull(s.archive.title, store.summary?.archived?.toString()).joinToString(" · "), color = palette.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                } else Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(palette.canvas).padding(3.dp)) {
+                    Segment("${s.inbox.open} ${store.summary?.open ?: ""}".trim(), store.inbox == ConversationsStore.Inbox.OPEN, Modifier.weight(1f)) { store.show(ConversationsStore.Inbox.OPEN) }
+                    Segment("${s.inbox.resolved} ${store.summary?.resolved ?: ""}".trim(), store.inbox == ConversationsStore.Inbox.RESOLVED, Modifier.weight(1f)) { store.show(ConversationsStore.Inbox.RESOLVED) }
                 }
                 val shape = RoundedCornerShape(10.dp)
                 Box(
@@ -287,7 +342,23 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Default.Tune, contentDescription = s.inbox.filters, tint = accent.color, modifier = Modifier.size(20.dp)) }
             }
-            if (store.status == ConversationStatus.OPEN) {
+            val archivedCount = store.summary?.archived ?: 0
+            // The archive is out of the way: its door only shows while it holds something.
+            if (!archive && archivedCount > 0) Row(
+                Modifier.clip(RoundedCornerShape(8.dp)).clickable { store.show(ConversationsStore.Inbox.ARCHIVED) }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Default.Archive, null, tint = palette.muted, modifier = Modifier.size(16.dp))
+                Text("${s.archive.open} · $archivedCount", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (archive && canBulk && store.items.isNotEmpty()) Row(
+                Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !store.bulkBusy) { store.bulkError = null; confirmDeleteAll = true }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Default.Delete, null, tint = palette.danger, modifier = Modifier.size(16.dp))
+                Text(s.archive.deleteAll, color = palette.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (store.inbox == ConversationsStore.Inbox.OPEN) {
                 val folders = if (session.userId == null) listOf(ConversationsStore.Folder.ALL, ConversationsStore.Folder.UNREAD, ConversationsStore.Folder.AI)
                 else ConversationsStore.Folder.entries
                 // Pills take the width their label needs and the row scrolls, so no language overflows.
@@ -318,6 +389,8 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
                 ErrorNotice(if (store.items.isEmpty()) error else s.inbox.connectionError, s.inbox.retry) { scope.launch { store.load(server, session, reset = true) } }
             }
         }
+        // The delete sheet shows its own failure; this is for the archive-all, which has no sheet to land in.
+        if (!confirmDeleteAll) store.bulkError?.let { Text(it, color = palette.danger, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp)) }
         if (!store.loaded && store.items.isEmpty()) {
             InboxSkeleton(s.inbox.loading)
         } else {
@@ -327,10 +400,15 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
                     item {
                         Column(Modifier.fillMaxWidth().padding(36.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.size(70.dp).clip(RoundedCornerShape(25.dp)).background(accent.tint()), contentAlignment = Alignment.Center) {
-                                Icon(if (store.status == ConversationStatus.RESOLVED) Icons.Default.CheckCircle else Icons.Default.Chat, null, tint = accent.color, modifier = Modifier.size(30.dp))
+                                val icon = when (store.inbox) {
+                                    ConversationsStore.Inbox.ARCHIVED -> Icons.Default.Archive
+                                    ConversationsStore.Inbox.RESOLVED -> Icons.Default.CheckCircle
+                                    ConversationsStore.Inbox.OPEN -> Icons.Default.Chat
+                                }
+                                Icon(icon, null, tint = accent.color, modifier = Modifier.size(30.dp))
                             }
-                            Text(if (filtered) s.inbox.noResults else s.list.emptyTitle, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                            Text(if (filtered) s.inbox.noResultsBody else s.list.emptyBody, color = palette.muted, fontSize = 15.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            Text(if (filtered) s.inbox.noResults else if (archive) s.archive.empty else s.list.emptyTitle, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                            if (filtered || !archive) Text(if (filtered) s.inbox.noResultsBody else s.list.emptyBody, color = palette.muted, fontSize = 15.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                             if (filtered) Text(s.inbox.clearFilters, color = accent.color, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { store.clearFilters() }.padding(top = 8.dp))
                         }
                     }
@@ -352,6 +430,17 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
                             else Text(s.inbox.loadMore, color = accent.color)
                         }
                     }
+                } else if (store.inbox == ConversationsStore.Inbox.RESOLVED && canBulk && !store.loadingMore && store.items.size > 1) {
+                    // Offered at the end of the whole list, where the person has seen what would be archived.
+                    item {
+                        Box(Modifier.fillMaxWidth().height(56.dp).clickable(enabled = !store.bulkBusy) { confirmArchiveAll = true }, contentAlignment = Alignment.Center) {
+                            if (store.bulkBusy) CircularProgressIndicator(color = accent.color, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                            else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Default.Archive, null, tint = accent.color, modifier = Modifier.size(16.dp))
+                                Text(s.archive.archiveAll, color = accent.color, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -368,10 +457,28 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
             store.teams.forEach { team -> ChoiceRow(team.name, selected = store.team == team.id) { store.team = team.id; filtersOpen = false } }
         }
     }
+
+    if (confirmArchiveAll) {
+        AlertDialog(
+            onDismissRequest = { confirmArchiveAll = false },
+            title = { Text(s.archive.archiveAllTitle) },
+            text = { Text(s.archive.archiveAllCopy.replace("{count}", (store.summary?.resolved ?: store.items.size).toString())) },
+            confirmButton = { TextButton({ confirmArchiveAll = false; scope.launch { store.archiveResolved(server, session) } }) { Text(s.archive.archive) } },
+            dismissButton = { TextButton({ confirmArchiveAll = false }) { Text(s.inbox.cancel) } },
+        )
+    }
+    if (confirmDeleteAll) {
+        TypedConfirmationSheet(
+            title = s.archive.deleteAllTitle, detail = s.archive.deleteAllCopy.replace("{count}", (store.summary?.archived ?: store.items.size).toString()),
+            warning = s.archive.deleteUltimatum, prompt = s.archive.typeToConfirm, word = s.archive.deleteWord, confirmLabel = s.archive.deleteAll,
+            closeLabel = s.inbox.cancel, busy = store.bulkBusy, error = store.bulkError, onClose = { confirmDeleteAll = false },
+        ) { scope.launch { if (store.deleteArchived(server, session)) confirmDeleteAll = false } }
+    }
 }
 
 /** The channels the list can be narrowed to; empty is all of them. */
-private val FILTER_CHANNELS = listOf("", "whatsapp", "whatsapp_cloud", "instagram", "messenger", "widget")
+// Phone calls are left out: the list's channel filter does not take them.
+private val FILTER_CHANNELS = listOf("", "whatsapp", "whatsapp_cloud", "instagram", "messenger", "telegram", "widget")
 
 /** An active filter, removed by tapping it. */
 @Composable
@@ -400,6 +507,8 @@ fun channelIcon(channel: String): ImageVector = when {
     InboxRules.isWhatsApp(channel) -> Icons.Default.Phone
     channel == "instagram" -> Icons.Default.PhotoCamera
     channel == "messenger" -> Icons.Default.Chat
+    channel == "telegram" -> Icons.AutoMirrored.Filled.Send
+    channel == "phone" -> Icons.Default.PhoneInTalk
     channel == "playground" -> Icons.Default.Science
     else -> Icons.Default.Language
 }
@@ -440,12 +549,14 @@ fun ConversationRow(item: Conversation) {
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 3.dp)) {
+                val archived = item.archivedAt != null
                 Icon(
-                    when { item.status == ConversationStatus.RESOLVED -> Icons.Default.CheckCircle; item.mode == ConversationMode.AI -> Icons.Default.AutoAwesome; else -> Icons.Default.Person },
+                    when { archived -> Icons.Default.Archive; item.status == ConversationStatus.RESOLVED -> Icons.Default.CheckCircle; item.mode == ConversationMode.AI -> Icons.Default.AutoAwesome; else -> Icons.Default.Person },
                     null, tint = palette.muted, modifier = Modifier.size(12.dp),
                 )
-                Text((if (item.status == ConversationStatus.RESOLVED) s.inbox.resolved else owner) + (item.teamName?.let { " · $it" } ?: ""), color = palette.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text(Conversations.channelLabel(item.channel), color = palette.muted, fontSize = 10.sp)
+                Text((if (archived) s.archive.badge else if (item.status == ConversationStatus.RESOLVED) s.inbox.resolved else owner) + (item.teamName?.let { " · $it" } ?: ""), color = palette.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                // The account's name is sent only when the business has more than one on the channel.
+                Text(listOfNotNull(Conversations.channelLabel(item.channel), item.accountLabel?.takeIf { it.isNotEmpty() }).joinToString(" · "), color = palette.muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp))
             }
         }
     }

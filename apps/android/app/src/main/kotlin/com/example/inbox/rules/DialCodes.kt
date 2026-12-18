@@ -67,6 +67,19 @@ object DialCodes {
         return groups.joinToString(" ")
     }
 
+    /**
+     * A stored number as it is dialled from anywhere: a plus sign, the
+     * country code and the digits, with no grouping. Stored numbers already
+     * carry their country code, with or without the plus, spaces or dashes.
+     */
+    fun international(phone: String?): String {
+        val raw = phone?.trim() ?: return ""
+        var digits = raw.filter { it.isDigit() }
+        // 00 is the dialling prefix some countries write in place of the plus.
+        if (!raw.startsWith("+") && digits.startsWith("00")) digits = digits.drop(2)
+        return if (digits.isEmpty()) "" else "+$digits"
+    }
+
     /** Human display of a stored number: flag, dial code and grouped national part. */
     fun format(phone: String?): String {
         if (phone.isNullOrEmpty()) return ""

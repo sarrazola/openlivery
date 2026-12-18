@@ -47,3 +47,9 @@ at `10.0.2.2`, which the app accepts over plain HTTP like any local address.
   new destination or version asks again.
 - Returning from the background re-checks the session with the server while a
   consented session stays on screen.
+- A phone call opens as a thread with its call card and transcript, and no
+  composer: nothing typed in the app can reach a call. The inbox channel filter
+  leaves calls out because the list route does not take that channel.
+- WhatsApp templates are created in Settings and sent from a thread or from a
+  contact; the form checks what the server and Meta will check, so a draft that
+  cannot be approved is not submitted.

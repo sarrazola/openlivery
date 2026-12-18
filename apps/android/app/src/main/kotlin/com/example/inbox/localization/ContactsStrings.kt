@@ -9,10 +9,16 @@ class ContactsStrings(
     val start: String, val send: String, val chooseLine: String, val noLine: String, val message: String, val startHint: String, val templateHint: String,
     val retry: String, val loadFailed: String, val saveFailed: String, val sendFailed: String, val noPhone: String, val existing: String,
     val conversation: String, val conversations: String, val openCase: String, val openCases: String, val noMessages: String, val duplicatePhone: String,
-    val tags: String, val editTags: String, val noTags: String, val noTagsDefined: String, val done: String, val templatesWebOnly: String,
+    val tags: String, val editTags: String, val noTags: String, val noTagsDefined: String, val done: String,
     val block: String, val unblock: String, val blockedBadge: String, val hardBlockedBadge: String, val blockTitle: String, val blockUpgradeTitle: String,
     val blockSoft: String, val blockSoftCopy: String, val blockHard: String, val blockHardCopy: String, val blockHardNoWhatsapp: String,
     val blockHardWindow: String, val blockOnWhatsapp: String, val blockUnblockCopy: String, val blockFailed: String,
+    val delete: String, val deleteTitle: String, val deleteWarning: String, val deleteTypeName: String, val deleteWord: String,
+    val deleteConfirm: String, val deleteFailed: String, val merge: String, val mergeTitle: String, val mergeDescription: String,
+    val mergePrimaryLabel: String, val mergeNoCandidates: String, val mergeWarning: String, val mergeConfirm: String, val mergeFailed: String,
+    val allTags: String, val dates: String, val clearDates: String, val last7: String, val last30: String, val thisMonth: String, val lastMonth: String,
+    val customDates: String, val from: String, val to: String, val noHistoryInRange: String,
+    val moreActions: String, val copyPhone: String, val copyEmail: String, val copied: String, val fieldsHeading: String, val fieldsEmpty: String,
 ) {
     /** Why WhatsApp cannot block this contact right now, when the server said. */
     fun hardUnavailable(reason: String?): String? = when (reason) {
@@ -38,7 +44,6 @@ class ContactsStrings(
             noPhone = "Add a phone number to start a conversation.", existing = "There is already an open conversation on this line.",
             conversation = "conversation", conversations = "conversations", openCase = "open", openCases = "open", noMessages = "No messages yet", duplicatePhone = "A contact with this phone number already exists.",
             tags = "Tags", editTags = "Edit tags", noTags = "No tags", noTagsDefined = "No tags yet. Create them in Settings.", done = "Done",
-            templatesWebOnly = "Sending templates from here is not available yet; use the web for this line.",
             block = "Block", unblock = "Unblock", blockedBadge = "Blocked", hardBlockedBadge = "Blocked on WhatsApp",
             blockTitle = "Block {name}?", blockUpgradeTitle = "Block {name} on WhatsApp?", blockSoft = "Soft block",
             blockSoftCopy = "Their messages are kept but nobody answers them: the agent does not reply and spends no tokens, nothing rings, and their conversations leave the inbox. They can keep writing and notice nothing.",
@@ -49,6 +54,17 @@ class ContactsStrings(
             blockOnWhatsapp = "Block on WhatsApp too",
             blockUnblockCopy = "You can unblock them any time from Contacts, which lifts both. What they wrote while blocked is not answered; their next message opens a fresh conversation.",
             blockFailed = "Could not update the block",
+            delete = "Delete", deleteTitle = "Delete {name}",
+            deleteWarning = "This deletes the contact and every conversation with them ({count}), with all their messages. It cannot be undone.",
+            deleteTypeName = "Type \"{word}\" to confirm", deleteWord = "DELETE", deleteConfirm = "Delete contact and conversations",
+            deleteFailed = "Could not delete this contact", merge = "Merge", mergeTitle = "Merge {name}",
+            mergeDescription = "Combine two profiles into one, with all their conversations. The primary contact's details win when both have a value.",
+            mergePrimaryLabel = "Primary contact (the one that stays)", mergeNoCandidates = "There is no other contact to merge with.",
+            mergeWarning = "{merged} will be deleted and their conversations will move to {primary}.", mergeConfirm = "Merge contact",
+            mergeFailed = "Could not merge these contacts", allTags = "All", dates = "Dates", clearDates = "Clear dates", last7 = "Last 7 days", last30 = "Last 30 days",
+            thisMonth = "This month", lastMonth = "Last month", customDates = "Custom", from = "From", to = "To", noHistoryInRange = "No conversations in that range.",
+            moreActions = "More actions", copyPhone = "Copy phone number", copyEmail = "Copy e-mail", copied = "Copied", fieldsHeading = "Details",
+            fieldsEmpty = "Nothing saved yet. The agent fills these in conversation, or edit the contact.",
         )
 
         val es = ContactsStrings(
@@ -65,7 +81,6 @@ class ContactsStrings(
             noPhone = "Agrega un teléfono para iniciar una conversación.", existing = "Ya existe una conversación abierta en esta línea.",
             conversation = "conversación", conversations = "conversaciones", openCase = "abierta", openCases = "abiertas", noMessages = "Sin mensajes todavía", duplicatePhone = "Ya existe un contacto con este teléfono.",
             tags = "Etiquetas", editTags = "Editar etiquetas", noTags = "Sin etiquetas", noTagsDefined = "Todavía no hay etiquetas. Créalas en Configuración.", done = "Listo",
-            templatesWebOnly = "Enviar plantillas desde aquí todavía no está disponible; usa la web para esta línea.",
             block = "Bloquear", unblock = "Desbloquear", blockedBadge = "Bloqueado", hardBlockedBadge = "Bloqueado en WhatsApp",
             blockTitle = "¿Bloquear a {name}?", blockUpgradeTitle = "¿Bloquear a {name} en WhatsApp?", blockSoft = "Bloqueo suave",
             blockSoftCopy = "Sus mensajes se guardan pero nadie los responde: el agente no contesta ni gasta tokens, no suena ninguna notificación, y sus conversaciones salen de la bandeja. Puede seguir escribiendo y no nota nada.",
@@ -76,6 +91,17 @@ class ContactsStrings(
             blockOnWhatsapp = "Bloquear también en WhatsApp",
             blockUnblockCopy = "Puedes desbloquearlo cuando quieras desde Contactos, y eso quita los dos. Lo que escribió mientras estuvo bloqueado no se responde; su siguiente mensaje abre una conversación nueva.",
             blockFailed = "No se pudo actualizar el bloqueo",
+            delete = "Eliminar", deleteTitle = "Eliminar a {name}",
+            deleteWarning = "Se eliminarán el contacto y todas sus conversaciones ({count}), con todos sus mensajes. No se puede deshacer.",
+            deleteTypeName = "Escribe \"{word}\" para confirmar", deleteWord = "ELIMINAR", deleteConfirm = "Eliminar contacto y conversaciones",
+            deleteFailed = "No pudimos eliminar el contacto", merge = "Fusionar", mergeTitle = "Fusionar a {name}",
+            mergeDescription = "Combina dos perfiles en uno, con todas sus conversaciones. Si ambos tienen un dato, gana el del contacto principal.",
+            mergePrimaryLabel = "Contacto principal (el que se conserva)", mergeNoCandidates = "No hay otro contacto con quien fusionar.",
+            mergeWarning = "{merged} se eliminará y sus conversaciones pasarán a {primary}.", mergeConfirm = "Fusionar contacto",
+            mergeFailed = "No pudimos fusionar los contactos", allTags = "Todas", dates = "Fechas", clearDates = "Quitar fechas", last7 = "Últimos 7 días", last30 = "Últimos 30 días",
+            thisMonth = "Este mes", lastMonth = "Mes pasado", customDates = "Otro", from = "Desde", to = "Hasta", noHistoryInRange = "No hay conversaciones en ese rango.",
+            moreActions = "Más acciones", copyPhone = "Copiar número de teléfono", copyEmail = "Copiar correo", copied = "Copiado", fieldsHeading = "Datos",
+            fieldsEmpty = "Nada guardado aún. El agente los completa en la conversación, o edita el contacto.",
         )
     }
 }
