@@ -104,10 +104,23 @@ enum PortalAPI {
         try await client.request(server, portal(session, "/conversations/archive-resolved"), method: "POST", token: session.token)
     }
 
-    /// Deletes the given archived conversations, or the whole archive without `ids`.
-    static func deleteArchived(_ server: String, _ session: Session, ids: [String]? = nil) async throws -> BulkResult {
+    /// Deletes the given archived conversations. The route also takes no ids and
+    /// then empties the archive, including rows the list never shows (a blocked
+    /// contact's), so this always names what is deleted.
+    static func deleteArchived(_ server: String, _ session: Session, ids: [String]) async throws -> BulkResult {
         struct Body: Encodable { let ids: [String] }
-        return try await client.request(server, portal(session, "/conversations/delete-archived"), method: "POST", body: ids.map(Body.init), token: session.token)
+        return try await client.request(server, portal(session, "/conversations/delete-archived"), method: "POST", body: Body(ids: ids), token: session.token)
+    }
+
+    /// Every archived conversation the archive lists, whatever filter the screen has on.
+    static func archivedConversationIds(_ server: String, _ session: Session) async throws -> [String] {
+        let page = 200
+        var ids: [String] = []
+        while true {
+            let rows = try await listConversations(server, session, ConversationFilters(archived: true, limit: page, offset: ids.count))
+            ids += rows.map(\.id)
+            if rows.count < page { return ids }
+        }
     }
 
     /// The stored summary, if anyone asked for one. Reading it runs no model.

@@ -330,6 +330,7 @@ struct ContactPanel: View {
                     Text(selected.notes.isEmpty ? s.noNotes : selected.notes).foregroundStyle(selected.notes.isEmpty ? accent.palette.muted : accent.palette.ink).textSelection(.enabled)
                     HStack(spacing: 8) {
                         Text(s.history).font(.title3.weight(.semibold)).foregroundStyle(accent.palette.ink)
+                            .lineLimit(1).minimumScaleFactor(0.75)
                         Spacer()
                         if !store.history.isEmpty || store.historyRange != nil { historyRangeMenu }
                     }
@@ -529,7 +530,7 @@ struct ContactEditor: View {
             phone: trimmedPhone.isEmpty ? nil : trimmedPhone,
             email: .some(trimmedEmail.isEmpty ? nil : trimmedEmail),
             notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
-            attributes: ContactField.payload(fields, values: attributes)
+            attributes: ContactField.payload(fields, values: attributes, stored: contact?.attributes ?? [:])
         ))
     }
 }
@@ -631,7 +632,8 @@ struct StartConversationView: View {
     let session: Session
     let onOpen: (Conversation) -> Void
     @Environment(\.accent) private var accent
-    @State private var channel: String
+    /// The chosen line, not just its kind: a business can have two numbers of the same kind.
+    @State private var lineId: String
     @State private var message = ""
     @State private var templates: [Template] = []
     @State private var draft: TemplateSendDraft?
@@ -648,12 +650,14 @@ struct StartConversationView: View {
         self.server = server
         self.session = session
         self.onOpen = onOpen
-        _channel = State(initialValue: channels.first?.channel ?? "")
+        _lineId = State(initialValue: channels.first?.listId ?? "")
         _currentHistory = State(initialValue: history)
     }
 
+    private var line: PortalChannel? { channels.first { $0.listId == lineId } }
+    private var channel: String { line?.channel ?? "" }
     private var approved: Bool { channel == "whatsapp_cloud" }
-    private var supported: Bool { channels.first { $0.channel == channel }?.supportsTemplates ?? false }
+    private var supported: Bool { line?.supportsTemplates ?? false }
     private var existing: Conversation? { currentHistory.first { $0.status == .open && $0.channel == channel } }
     private var contactValues: TemplateContactValues {
         TemplateContactValues(contactName: contact.name, contactPhone: (contact.phone ?? "").filter(\.isNumber), contactEmail: contact.email ?? "", agentName: session.userName)
@@ -673,7 +677,7 @@ struct StartConversationView: View {
                 ForEach(channels, id: \.listId) { line in
                     ChoiceRow(label: line.channel == "whatsapp_cloud" ? "WhatsApp Business" : "WhatsApp",
                               subtitle: [line.displayName, line.phoneNumber].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
-                              selected: channel == line.channel, disabled: busy) { channel = line.channel }
+                              selected: lineId == line.listId, disabled: busy) { lineId = line.listId }
                 }
                 if let existing {
                     Text(s.existing).font(.footnote).foregroundStyle(accent.palette.muted)
@@ -727,8 +731,8 @@ struct StartConversationView: View {
         do {
             guard !approved || draft != nil else { return }
             let payload: ConversationStart = approved
-                ? .whatsappCloud(template: draft!.payload)
-                : .whatsapp(text: message.trimmingCharacters(in: .whitespacesAndNewlines))
+                ? .whatsappCloud(template: draft!.payload, channelId: line?.id)
+                : .whatsapp(text: message.trimmingCharacters(in: .whitespacesAndNewlines), channelId: line?.id)
             let conversation = try await PortalAPI.startConversation(server, session, contactId: contact.id, payload)
             onOpen(conversation.summary)
         } catch let failure as APIError {
@@ -880,6 +884,9 @@ final class ContactsStore {
         detailGeneration += 1
         let current = detailGeneration
         defer { if current == detailGeneration { detailLoading = false } }
+        // The definitions can change while this tab stays mounted; a save built on
+        // stale ones is refused or drops a field added since.
+        await loadFields(server, session)
         do {
             async let fresh = PortalAPI.contact(server, session, id: contact.id)
             async let rows = PortalAPI.contactConversations(server, session, id: contact.id)

@@ -662,12 +662,13 @@ final class ConversationsStore {
         await bulk(server, session, touching: [.resolved, .archived]) { _ = try await PortalAPI.archiveResolved(server, session) }
     }
 
-    /// The whole archive is deleted for good, the copies kept on this phone included.
+    /// Every conversation the archive lists is deleted for good, the copies kept on this phone included.
     func deleteArchived(_ server: String, _ session: Session) async -> Bool {
-        let shown = inbox == .archived ? items.map(\.id) : []
-        return await bulk(server, session, touching: [.archived]) {
-            _ = try await PortalAPI.deleteArchived(server, session)
-            ThreadCache.remove(shown)
+        await bulk(server, session, touching: [.archived]) {
+            let ids = try await PortalAPI.archivedConversationIds(server, session)
+            guard !ids.isEmpty else { return }
+            _ = try await PortalAPI.deleteArchived(server, session, ids: ids)
+            ThreadCache.remove(ids)
         }
     }
 

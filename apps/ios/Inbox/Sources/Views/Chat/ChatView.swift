@@ -525,7 +525,7 @@ struct ChatView: View {
                 }
                 if !store.contextLoading, store.canned.isEmpty { Text(c.noCanned).foregroundStyle(accent.palette.muted).padding(12) }
             case .summary:
-                ConversationSummaryView(conversationId: detail.id, server: server, session: session)
+                ConversationSummaryView(conversationId: detail.id, server: server, session: session, store: store.summary)
             case .block:
                 if let contactId = detail.contactId {
                     BlockContactForm(contactId: contactId, name: who, server: server, session: session, busy: Binding(get: { store.busy }, set: { store.busy = $0 })) { _ in
@@ -796,6 +796,7 @@ struct MessageBubble: View {
 @Observable
 final class ChatStore {
     var detail: ConversationDetail
+    let summary = SummaryStore()
     var loaded = false
     var busy = false
     var error: String?
@@ -974,7 +975,7 @@ final class ChatStore {
                 name: contactName.trimmingCharacters(in: .whitespaces),
                 email: .some(contactEmail.trimmingCharacters(in: .whitespaces).isEmpty ? nil : contactEmail.trimmingCharacters(in: .whitespaces)),
                 notes: contactNotes,
-                attributes: ContactField.payload(fields, values: contactAttributes)
+                attributes: ContactField.payload(fields, values: contactAttributes, stored: contact.attributes ?? [:])
             ))
             self.contact = saved
             contactName = saved.name

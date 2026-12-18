@@ -472,6 +472,17 @@ struct ContactField: Codable, Equatable, Identifiable {
         guard !fields.isEmpty else { return nil }
         return Dictionary(fields.map { ($0.key, (values[$0.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) }, uniquingKeysWith: { first, _ in first })
     }
+
+    /// The same set, but only when the person changed a custom value. A save
+    /// replaces the whole set on the server, so an edit of the name alone must
+    /// not carry values read earlier over what the agent or a teammate stored since.
+    static func payload(_ fields: [ContactField], values: [String: String], stored: [String: String]) -> [String: String]? {
+        guard let next = payload(fields, values: values) else { return nil }
+        let changed = fields.contains { field in
+            (next[field.key] ?? "") != (stored[field.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return changed ? next : nil
+    }
 }
 
 /// Whether WhatsApp's own block can be placed right now, and why not.
@@ -501,23 +512,27 @@ struct ContactUpdate: Encodable {
     enum Keys: String, CodingKey { case name, phone, email, notes, attributes }
 }
 
+/// `channelId` names which of the business's lines sends; without it the
+/// server picks the oldest enabled line of that kind.
 enum ConversationStart: Encodable {
-    case whatsapp(text: String)
-    case whatsappCloud(template: TemplateSend)
+    case whatsapp(text: String, channelId: String?)
+    case whatsappCloud(template: TemplateSend, channelId: String?)
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: Keys.self)
         switch self {
-        case .whatsapp(let text):
+        case .whatsapp(let text, let channelId):
             try container.encode("whatsapp", forKey: .channel)
+            try container.encodeIfPresent(channelId, forKey: .channelId)
             try container.encode(text, forKey: .text)
-        case .whatsappCloud(let template):
+        case .whatsappCloud(let template, let channelId):
             try container.encode("whatsapp_cloud", forKey: .channel)
+            try container.encodeIfPresent(channelId, forKey: .channelId)
             try container.encode(template, forKey: .template)
         }
     }
 
-    enum Keys: String, CodingKey { case channel, text, template }
+    enum Keys: String, CodingKey { case channel, channelId, text, template }
 }
 
 struct DeviceRegistration: Codable { var token: String; var provider: String; var platform: String }

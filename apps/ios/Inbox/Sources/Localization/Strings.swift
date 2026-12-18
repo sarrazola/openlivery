@@ -182,7 +182,7 @@ struct Strings {
             serverSheetTitle: "Servidor", serverTitle: "Conéctate a tu servidor", connect: "Continuar"
         ),
         inbox: Inbox(
-            title: "Bandeja de entrada", all: "Todos", unread: "No leídos", mine: "Míos", ai: "IA", open: "Abiertos", resolved: "Resueltos",
+            title: "Bandeja de entrada", all: "Todas", unread: "Sin leer", mine: "Mías", ai: "IA", open: "Abiertas", resolved: "Resueltas",
             search: "Busca un nombre, teléfono o mensaje", filters: "Filtros", teams: "Equipos", allTeams: "Todos los equipos", allChannels: "Todos los canales",
             done: "Listo", retry: "Reintentar", loadingMore: "Cargando más…", loadMore: "Cargar más",
             noResults: "No hay conversaciones que coincidan", noResultsBody: "Prueba otra búsqueda o filtro.", clearFilters: "Quitar filtros",

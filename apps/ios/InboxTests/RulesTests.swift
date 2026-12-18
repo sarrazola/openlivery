@@ -82,6 +82,9 @@ final class RulesTests: XCTestCase {
         ]
         XCTAssertEqual(ContactField.payload(fields, values: ["favorite_color": "  blue ", "stale": "x"]), ["favorite_color": "blue", "order_number": ""])
         XCTAssertNil(ContactField.payload([], values: ["favorite_color": "blue"]))
+        // Untouched values are not sent again, so they cannot overwrite a newer one.
+        XCTAssertNil(ContactField.payload(fields, values: ["favorite_color": "blue"], stored: ["favorite_color": "blue"]))
+        XCTAssertEqual(ContactField.payload(fields, values: ["favorite_color": "red"], stored: ["favorite_color": "blue"]), ["favorite_color": "red", "order_number": ""])
     }
 
     func testCustomFieldKeysTravelAsWritten() throws {
@@ -101,5 +104,11 @@ final class RulesTests: XCTestCase {
         XCTAssertEqual(Reports.duration(45, s), "45 s")
         XCTAssertEqual(Reports.duration(150, s), "3 min")
         XCTAssertEqual(Reports.duration(3900, s), "1 h 5 min")
+    }
+
+    func testRichTextLeavesBulletsAndSpacedAsterisksAlone() {
+        XCTAssertEqual(String(RichText.attributed("* **Price**: 10 USD").characters), "\u{2022} Price: 10 USD")
+        XCTAssertEqual(String(RichText.attributed("2 * 3 = 6 and 4 * 5 = 20").characters), "2 * 3 = 6 and 4 * 5 = 20")
+        XCTAssertEqual(String(RichText.attributed("order_id_123 is *ready*").characters), "order_id_123 is ready")
     }
 }
