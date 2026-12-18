@@ -6,8 +6,8 @@ The knowledge base is how you give an agent the business facts it needs to answe
 
 ## Sources of knowledge
 
-- **Q&A pairs** — structured question/answer entries. These are ideal for frequently asked questions where you want a specific, reliable answer.
-- **PDF uploads** — attach documents (catalogs, manuals, price lists) and the agent reads from their text. PDFs are limited to 20 MB and only PDF files are accepted.
+- **Q&A pairs** — structured question/answer entries. These are ideal for frequently asked questions where you want a specific, reliable answer. A pair can be edited in place, and a long list is searched and paged in the Knowledge tab.
+- **Document uploads** — attach documents (catalogs, manuals, price lists) and the agent reads from their text. PDF, Word (`.docx`), plain text (`.txt`), Markdown (`.md`) and HTML files are accepted, up to 20 MB each.
 
 See [Agents](agents.md) for where these live in the agent editor.
 
@@ -19,9 +19,9 @@ An agent with at least one file gets a built-in tool, `send_file`, whose choices
 
 Images are normalized on upload: resized so the longest side is 1600 px and re-encoded as JPEG, or PNG when the image is transparent. WebP is not kept even though it is smaller, because the WhatsApp Cloud API accepts it only for stickers and Instagram messaging rejects it. PDFs are stored as uploaded. Limits: 30 files per agent, images up to 10 MB before normalization, PDFs up to 20 MB. Routes: `GET`/`POST /api/agents/{id}/media`, `PATCH`/`DELETE /api/agents/{id}/media/{asset_id}` and `GET /api/agents/{id}/media/{asset_id}/content` for the preview.
 
-## How PDFs are processed
+## How documents are processed
 
-When you upload a PDF, its text is extracted immediately with `pypdf` and stored on the document. If no text can be extracted (for example a scanned, image-only PDF), the document is marked as `error` and is not used. Extracted text is then split into paragraph-sized chunks. When the agency has an OpenRouter key, each chunk is embedded with the agent's **embedding model** (`openai/text-embedding-3-small` by default, chosen in the Knowledge tab from OpenRouter's embedding catalog) and the vector is saved alongside it, tagged with the model that produced it; embedding is best-effort, so if it is unavailable the agent still works using keyword search. Vectors from different models are not comparable, so changing the model reindexes every document of the agent, and **Reindex documents** repairs uploads that were indexed without a working key.
+When you upload a document, its text is extracted immediately and stored on it. A PDF is read with `pypdf`. A Word file gives its paragraphs and tables (one row per line), without headers, footers or footnotes; the older `.doc` format is not accepted. An HTML file gives its visible text, with headings, list items and table rows kept apart, and without scripts or styles. Text and Markdown files are stored as written. If no text can be extracted (for example a scanned, image-only PDF), the document is marked as `error` and is not used. A Word, text, Markdown or HTML file with more than 400,000 characters of text is refused; split it into several files. Extracted text is then split into paragraph-sized chunks. When the agency has an OpenRouter key, each chunk is embedded with the agent's **embedding model** (`openai/text-embedding-3-small` by default, chosen in the Knowledge tab from OpenRouter's embedding catalog) and the vector is saved alongside it, tagged with the model that produced it; embedding is best-effort, so if it is unavailable the agent still works using keyword search. Vectors from different models are not comparable, so changing the model reindexes every document of the agent, and **Reindex documents** repairs uploads that were indexed without a working key.
 
 ## How retrieval works
 
@@ -41,7 +41,7 @@ Everything is composed into a single system message, written as a short markdown
 3. **The business**: what it does, products and services, audience, key info and policies, as a bullet list.
 4. **Rules**: the agent's always list, then the never list, which always opens with five fixed rules (never invent facts, never leave the business, never ask for sensitive data, never drop the role, never produce offensive content) followed by the agent's own.
 5. **Tone**.
-6. **Knowledge**: Q&A pairs and the retrieved (or full) PDF text, closed by the instruction not to invent what is not there.
+6. **Knowledge**: Q&A pairs and the retrieved (or full) document text, closed by the instruction not to invent what is not there.
 
 Empty sections are left out. `GET /api/agents/{id}/prompt` returns the composed prompt without the per-message document text; the agent editor uses it to show the token cost of every message.
 

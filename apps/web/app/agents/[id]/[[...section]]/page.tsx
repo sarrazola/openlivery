@@ -20,6 +20,7 @@ import { agentToolsExtensions } from "@/lib/extensions/agent-tools";
 import { EscalationRulesEditor } from "@/components/escalation-rules";
 import { ContactCaptureEditor } from "@/components/contact-capture";
 import { FollowUpEditor } from "@/components/follow-ups";
+import { AgentQAPairs } from "@/components/agent-qa";
 import { AgentVoiceTab } from "@/components/agent-voice-tab";
 import { VoiceModelPicker } from "@/components/voice-model-picker";
 import { VoiceTransfer } from "@/components/voice-transfer";
@@ -32,6 +33,8 @@ import type { Agent, AgentTool, KnowledgeDocument, MediaAsset, QAPair, Embedding
 
 type Tab = "basics" | "voice" | "knowledge" | "tools" | "playground";
 const TABS: Tab[] = ["basics", "voice", "knowledge", "tools", "playground"];
+// What the knowledge upload reads. Extensions as well as types: browsers report a .md file with no type at all.
+const DOCUMENT_ACCEPT = ".pdf,.docx,.txt,.md,.markdown,.html,.htm,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown,text/html";
 
 export default function AgentDetailPage() {
   const { t, lang } = useLanguage();
@@ -225,7 +228,7 @@ export default function AgentDetailPage() {
     if (!file) return;
     setBusy(true);
     const data = new FormData(); data.append("file", file);
-    try { const doc = await api<KnowledgeDocument>(`/agents/${id}/documents`, { method: "POST", body: data }); setDocuments((items) => [doc, ...items]); toast.success(doc.status === "processed" ? t("agents.detail.pdfProcessed") : t("agents.detail.pdfSavedNotProcessed")); }
+    try { const doc = await api<KnowledgeDocument>(`/agents/${id}/documents`, { method: "POST", body: data }); setDocuments((items) => [doc, ...items]); toast.success(doc.status === "processed" ? t("agents.detail.documentProcessed") : t("agents.detail.documentSavedNotProcessed")); }
     catch (err) { toast.error(messageFrom(err)); } finally { setBusy(false); if (fileRef.current) fileRef.current.value = ""; }
   }
 
@@ -268,21 +271,6 @@ export default function AgentDetailPage() {
     setMedia((items) => items.filter((item) => item.id !== asset.id));
   }
   const mediaSize = (asset: MediaAsset) => asset.size_bytes >= 1024 * 1024 ? `${(asset.size_bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(asset.size_bytes / 1024))} KB`;
-
-  async function addQA(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true);
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    try {
-      const pair = await api<QAPair>(`/agents/${id}/qa`, { method: "POST", body: JSON.stringify({ question: data.get("question"), answer: data.get("answer") }) });
-      setQaPairs((items) => [...items, pair]);
-      form.reset();
-    } catch (err) { toast.error(messageFrom(err)); } finally { setBusy(false); }
-  }
-  async function removeQA(pair: QAPair) {
-    await api(`/agents/${id}/qa/${pair.id}`, { method: "DELETE" });
-    setQaPairs((items) => items.filter((item) => item.id !== pair.id));
-  }
 
   if (!agent) return <div className="page"><FormSkeleton sections={2} /></div>;
   return <div className="page agent-detail-page">
@@ -367,8 +355,8 @@ export default function AgentDetailPage() {
 
 
     {tab === "knowledge" && <div className="knowledge-stack">
-      <section className="panel documents-panel"><div className="panel-head"><div><h3>{t("agents.detail.pdfHeading")}</h3><p>{t("agents.detail.pdfCopy")}</p></div></div>
-        <button className="dropzone" onClick={() => fileRef.current?.click()} disabled={busy}><span><UploadCloud size={24} /></span><strong>{busy ? t("agents.detail.processing") : t("agents.detail.uploadPdf")}</strong><small>{t("agents.detail.uploadHint")}</small></button><input ref={fileRef} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => upload(e.target.files?.[0])} />
+      <section className="panel documents-panel"><div className="panel-head"><div><h3>{t("agents.detail.documentsHeading")}</h3><p>{t("agents.detail.documentsCopy")}</p></div></div>
+        <button className="dropzone" onClick={() => fileRef.current?.click()} disabled={busy}><span><UploadCloud size={24} /></span><strong>{busy ? t("agents.detail.processing") : t("agents.detail.uploadDocument")}</strong><small>{t("agents.detail.uploadHint")}</small></button><input ref={fileRef} type="file" accept={DOCUMENT_ACCEPT} hidden onChange={(e) => upload(e.target.files?.[0])} />
         <div className="documents-list">{documents.map((doc) => <div className="document-row" key={doc.id}><span className={`document-icon ${doc.status}`}><FileText size={19} /></span><div><strong>{doc.filename}</strong><small>{doc.status === "processed" ? `${t("agents.detail.charsExtracted", { count: doc.character_count.toLocaleString("es") })} · ${smallBase ? t("agents.detail.sentInFull") : doc.chunk_count && doc.indexed_model === agent.embedding_model ? t("agents.detail.indexedChunks", { count: doc.chunk_count }) : t("agents.detail.notIndexed")}` : doc.error_message}</small></div><span className={`document-status ${doc.status}`}>{doc.status === "processed" ? <><CheckCircle2 size={14} /> {t("agents.detail.processed")}</> : <><XCircle size={14} /> {t("agents.detail.error")}</>}</span>{doc.status === "processed" && !smallBase && <button className="icon-button" onClick={() => reindexOne(doc)} disabled={indexing || busy} title={t("agents.detail.reindex")}><RefreshCw size={15} /></button>}<button className="icon-button danger-icon" onClick={() => setDocToDelete(doc)} title={t("agents.detail.delete")}><Trash2 size={16} /></button></div>)}{!documents.length && <div className="inline-empty slim"><FileText size={22} /><div><strong>{t("agents.detail.noDocumentsTitle")}</strong><span>{t("agents.detail.noDocumentsHint")}</span></div></div>}</div>
       </section>
     {agent.kind !== "voice" && <section className="panel documents-panel"><div className="panel-head"><div><h3>{t("agents.detail.mediaHeading")}</h3><p>{t("agents.detail.mediaCopy")}</p></div></div>
@@ -377,7 +365,7 @@ export default function AgentDetailPage() {
         <input ref={mediaRef} type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,.jpg,.jpeg,.png,.webp,.gif,.pdf" hidden onChange={(e) => pickMediaFile(e.target.files?.[0])} />
         <label>{t("agents.detail.mediaNameLabel")}<input value={mediaName} onChange={(e) => setMediaName(e.target.value)} maxLength={80} required placeholder={t("agents.detail.mediaNamePlaceholder")} /></label>
         <label>{t("agents.detail.mediaDescriptionLabel")}<input value={mediaDescription} onChange={(e) => setMediaDescription(e.target.value)} maxLength={300} placeholder={t("agents.detail.mediaDescriptionPlaceholder")} /></label>
-        <button className="button secondary align-start" disabled={busy || !mediaFile || !mediaName.trim()}><Plus size={15} /> {t("agents.detail.mediaAdd")}</button>
+        <button className="button secondary" disabled={busy || !mediaFile || !mediaName.trim()}><Plus size={15} /> {t("agents.detail.mediaAdd")}</button>
         <span className="field-help">{t("agents.detail.mediaHint", { max: 30 })}</span>
       </form>
       <div className="documents-list">{media.map((asset) => <div className="document-row media-row" key={asset.id}>
@@ -398,10 +386,7 @@ export default function AgentDetailPage() {
         <span className="field-help">{t("agents.detail.embeddingHint")}</span>
       </label>
     </section>
-    <section className="panel"><div className="panel-head"><div><h3>{t("agents.detail.qaHeading")}</h3><p>{t("agents.detail.qaCopy")}</p></div></div>
-      <form className="qa-form" onSubmit={addQA}><input name="question" required placeholder={t("agents.detail.qaQuestionPlaceholder")} /><textarea name="answer" rows={2} required placeholder={t("agents.detail.qaAnswerPlaceholder")} /><button className="button secondary align-start" disabled={busy}><Plus size={15} /> {t("agents.detail.qaAdd")}</button></form>
-      <div className="qa-list">{qaPairs.map((pair) => <div className="qa-item" key={pair.id}><div><strong>{pair.question}</strong><small>{pair.answer}</small></div><button type="button" className="icon-button danger-icon" onClick={() => removeQA(pair)} title={t("agents.detail.delete")}><Trash2 size={16} /></button></div>)}{!qaPairs.length && <div className="inline-empty slim"><MessageSquareText size={22} /><div><strong>{t("agents.detail.qaEmpty")}</strong></div></div>}</div>
-    </section></div>}
+    <AgentQAPairs agentId={id} pairs={qaPairs} onChange={setQaPairs} /></div>}
 
     {tab === "tools" && <AgentToolsTab agentId={id} tools={customTools} onToolsChange={(next) => setTools([...next, ...managedTools])} />}
     {tab === "tools" && ManagedSection && <ManagedSection agentId={id} onToolsChange={() => api<AgentTool[]>(`/agents/${id}/tools`).then(setTools).catch(() => {})} />}

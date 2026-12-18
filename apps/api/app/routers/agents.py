@@ -16,7 +16,7 @@ from ..schemas import (
     AgentCreate, AgentOut, AgentPromptOut, AgentUpdate, CaptureConfigIn, CaptureConfigOut, CaptureFieldOut, ContactFieldOut,
     DocumentOut, EscalationConfigIn, EscalationConfigOut, FollowUpConfigIn, FollowUpConfigOut, FollowUpToolOut, MediaAssetOut,
     MediaAssetUpdate,
-    QAPairCreate, QAPairOut,
+    QAPairCreate, QAPairOut, QAPairUpdate,
     check_reply_delay,
 )
 from ..services import phone_calls
@@ -24,6 +24,7 @@ from ..services.capture import CAPTURE_CHANNELS, field_definitions
 from ..services.follow_ups import FOLLOW_UP_CHANNELS, MAX_MINUTES, MIN_MINUTES, check_schedule, exposed_tool_names, usable_tools
 from ..services.knowledge import build_system_prompt, embed_document_chunks, reindex_agent, reindex_document
 from ..services.attachments import content_disposition, is_inline_safe
+from ..services.document_text import ALLOWED_FORMATS, MAX_TEXT_CHARS, DocumentError, document_kind, extract_text
 from ..services.media_library import (
     MAX_DESCRIPTION_CHARS, MAX_FILE_UPLOAD_BYTES, MAX_MEDIA_ASSETS, MAX_NAME_CHARS, MediaValidationError, guess_mime, normalize_upload,
     upload_limit,
@@ -31,7 +32,7 @@ from ..services.media_library import (
 
 
 router = APIRouter(prefix="/agents", tags=["Agents"])
-MAX_PDF_BYTES = 20 * 1024 * 1024
+MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
 
 
 def _agent(db: Session, user: User, agent_id: uuid.UUID) -> Agent:
@@ -222,23 +223,38 @@ async def upload_document(
 ):
     agent = _agent(db, user, agent_id)
     original_name = file.filename or "document.pdf"
-    if file.content_type != "application/pdf" and not original_name.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are allowed")
-    data = await file.read(MAX_PDF_BYTES + 1)
-    if len(data) > MAX_PDF_BYTES:
-        raise HTTPException(status_code=413, detail="The PDF exceeds the 20 MB limit")
+    kind = document_kind(original_name, file.content_type)
+    if not kind:
+        raise HTTPException(status_code=400, detail=f"Only {ALLOWED_FORMATS} files are allowed")
+    data = await file.read(MAX_DOCUMENT_BYTES + 1)
+    if len(data) > MAX_DOCUMENT_BYTES:
+        raise HTTPException(status_code=413, detail="The file exceeds the 20 MB limit")
 
     safe_name = re.sub(r"[^\w. -]", "_", Path(original_name).name)[:220] or "document.pdf"
     document = KnowledgeDocument(agent_id=agent.id, filename=safe_name, file_data=data, status="processed")
-    try:
-        reader = PdfReader(BytesIO(data))
-        document.extracted_text = "\n\n".join((page.extract_text() or "").strip() for page in reader.pages).strip()
-        if not document.extracted_text:
+    if kind == "pdf":
+        try:
+            reader = PdfReader(BytesIO(data))
+            document.extracted_text = "\n\n".join((page.extract_text() or "").strip() for page in reader.pages).strip()
+            if not document.extracted_text:
+                document.status = "error"
+                document.error_message = "No extractable text was found in the PDF. It may be a scanned document."
+        except Exception:
             document.status = "error"
-            document.error_message = "No extractable text was found in the PDF. It may be a scanned document."
-    except Exception:
-        document.status = "error"
-        document.error_message = "The PDF could not be processed. Check that the file is not damaged or protected."
+            document.error_message = "The PDF could not be processed. Check that the file is not damaged or protected."
+    else:
+        try:
+            text = extract_text(kind, data)
+        except DocumentError as exc:
+            document.status = "error"
+            document.error_message = str(exc)
+        else:
+            if len(text) > MAX_TEXT_CHARS:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"The document has more than {MAX_TEXT_CHARS:,} characters of text. Split it into several files.",
+                )
+            document.extracted_text = text
     db.add(document)
     db.commit()
     db.refresh(document)
@@ -421,6 +437,28 @@ def create_qa(agent_id: uuid.UUID, payload: QAPairCreate, db: Session = Depends(
     position = db.scalar(select(func.count(AgentQA.id)).where(AgentQA.agent_id == agent.id)) or 0
     pair = AgentQA(agent_id=agent.id, question=payload.question.strip(), answer=payload.answer.strip(), position=position)
     db.add(pair)
+    db.commit()
+    db.refresh(pair)
+    phone_calls.refresh_lines_soon(db, agent_id=agent.id)
+    return pair
+
+
+@router.patch("/{agent_id}/qa/{qa_id}", response_model=QAPairOut)
+def update_qa(
+    agent_id: uuid.UUID, qa_id: uuid.UUID, payload: QAPairUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)
+):
+    """Reword a pair in place: it keeps its position among the agent's pairs."""
+    agent = _agent(db, user, agent_id)
+    pair = db.scalar(select(AgentQA).where(AgentQA.id == qa_id, AgentQA.agent_id == agent.id))
+    if not pair:
+        raise HTTPException(status_code=404, detail="Q&A pair not found")
+    for field in ("question", "answer"):
+        value = getattr(payload, field)
+        if value is None:
+            continue
+        if not value.strip():
+            raise HTTPException(status_code=422, detail=f"The {field} cannot be empty")
+        setattr(pair, field, value.strip())
     db.commit()
     db.refresh(pair)
     phone_calls.refresh_lines_soon(db, agent_id=agent.id)

@@ -73,7 +73,8 @@ Everything is agency-scoped: `Agency → Users, Clients, AIConnections`; `Client
 - `app/main.py` — app creation, CORS, router registration
 - `app/routers/` — one file per domain (auth, agency, clients, agents, connections, conversations, dashboard, portal, whatsapp); `domains.py` holds the public, unauthenticated `/api/public/portal-domain` used by the frontend `proxy.ts` and the gateway's on-demand-TLS `ask` hook to map a client's custom domain to its portal
 - `app/services/ai.py` — `chat_completion()` calls `{base_url}/chat/completions` (OpenRouter; models are `vendor/model` slugs) and reads token counts and cost from the usage block; key testing asks `{base_url}/key`
-- `app/services/knowledge.py` — PDF text (pypdf on upload) is chunked and embedded; retrieval is semantic (cosine over embeddings stored as JSON) with keyword ranking as a fallback, then assembled into the system prompt
+- `app/services/document_text.py` — tells an uploaded knowledge document's format and extracts the text of Word (.docx), plain text, Markdown and HTML files with the standard library; the upload route reads PDFs with pypdf
+- `app/services/knowledge.py` — a document's extracted text is chunked and embedded; retrieval is semantic (cosine over embeddings stored as JSON) with keyword ranking as a fallback, then assembled into the system prompt
 - `app/security.py` — JWT in httpOnly cookies; AI API keys and WhatsApp session state are encrypted with a key derived from `ENCRYPTION_KEY` before hitting the DB
 - `app/ratelimit.py` — per-IP in-memory limiter used as a route dependency on public/unauthenticated endpoints (auth + portal login, widget messages); reads the client from `X-Forwarded-For` (set by the gateway); toggle with `RATE_LIMIT_ENABLED` (disabled in tests)
 - `migrations/` — Alembic; schema changes require a new migration, and Docker runs `alembic upgrade head` on backend start

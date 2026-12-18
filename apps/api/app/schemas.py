@@ -375,6 +375,11 @@ class QAPairCreate(BaseModel):
     answer: str = Field(min_length=1, max_length=8000)
 
 
+class QAPairUpdate(BaseModel):
+    question: str | None = Field(default=None, min_length=1, max_length=2000)
+    answer: str | None = Field(default=None, min_length=1, max_length=8000)
+
+
 class QAPairOut(ORMModel):
     id: uuid.UUID
     question: str

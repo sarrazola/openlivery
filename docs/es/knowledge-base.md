@@ -6,8 +6,8 @@ La base de conocimiento es la forma de dar a un agente los datos del negocio que
 
 ## Fuentes de conocimiento
 
-- **Pares de preguntas y respuestas** — entradas estructuradas de pregunta/respuesta. Son ideales para preguntas frecuentes donde quieres una respuesta específica y fiable.
-- **PDFs subidos** — adjunta documentos (catálogos, manuales, listas de precios) y el agente lee de su texto. Los PDFs tienen un límite de 20 MB y solo se aceptan archivos PDF.
+- **Pares de preguntas y respuestas** — entradas estructuradas de pregunta/respuesta. Son ideales para preguntas frecuentes donde quieres una respuesta específica y fiable. Un par se puede editar en su sitio, y una lista larga se busca y se pagina en la pestaña Knowledge.
+- **Documentos subidos** — adjunta documentos (catálogos, manuales, listas de precios) y el agente lee de su texto. Se aceptan archivos PDF, Word (`.docx`), texto plano (`.txt`), Markdown (`.md`) y HTML, de hasta 20 MB cada uno.
 
 Consulta [Agentes](agents.md) para ver dónde se gestionan en el editor del agente.
 
@@ -19,9 +19,9 @@ Un agente con al menos un archivo recibe una herramienta interna, `send_file`, c
 
 Las imágenes se normalizan al subirlas: se reducen para que el lado mayor mida 1600 px y se recodifican como JPEG, o PNG cuando la imagen tiene transparencia. No se conserva WebP aunque pese menos, porque la API de WhatsApp Cloud solo lo acepta para stickers y la mensajería de Instagram lo rechaza. Los PDF se guardan tal como se suben. Límites: 30 archivos por agente, imágenes de hasta 10 MB antes de normalizar, PDF de hasta 20 MB. Rutas: `GET`/`POST /api/agents/{id}/media`, `PATCH`/`DELETE /api/agents/{id}/media/{asset_id}` y `GET /api/agents/{id}/media/{asset_id}/content` para la vista previa.
 
-## Cómo se procesan los PDFs
+## Cómo se procesan los documentos
 
-Cuando subes un PDF, su texto se extrae de inmediato con `pypdf` y se guarda en el documento. Si no se puede extraer texto (por ejemplo, un PDF escaneado que solo contiene imágenes), el documento se marca como `error` y no se utiliza. El texto extraído se divide luego en fragmentos del tamaño de un párrafo. Cuando la agencia tiene una clave de OpenRouter, cada fragmento se convierte en un vector con el **modelo de embeddings** del agente (`openai/text-embedding-3-small` por defecto, elegido en la pestaña Knowledge del catálogo de embeddings de OpenRouter) que se guarda junto a él, marcado con el modelo que lo produjo; el embedding es de mejor esfuerzo, así que si no está disponible el agente sigue funcionando mediante búsqueda por palabras clave. Los vectores de modelos distintos no son comparables, por eso cambiar el modelo reindexa todos los documentos del agente, y **Reindexar documentos** repara las subidas que quedaron sin índice por una clave que fallaba.
+Cuando subes un documento, su texto se extrae de inmediato y se guarda en él. Un PDF se lee con `pypdf`. Un archivo de Word entrega sus párrafos y tablas (una fila por línea), sin encabezados, pies de página ni notas al pie; el formato antiguo `.doc` no se acepta. Un archivo HTML entrega su texto visible, con títulos, elementos de lista y filas de tabla separados, y sin scripts ni estilos. Los archivos de texto y Markdown se guardan tal como están escritos. Si no se puede extraer texto (por ejemplo, un PDF escaneado que solo contiene imágenes), el documento se marca como `error` y no se utiliza. Un archivo de Word, texto, Markdown o HTML con más de 400.000 caracteres de texto se rechaza; divídelo en varios archivos. El texto extraído se divide luego en fragmentos del tamaño de un párrafo. Cuando la agencia tiene una clave de OpenRouter, cada fragmento se convierte en un vector con el **modelo de embeddings** del agente (`openai/text-embedding-3-small` por defecto, elegido en la pestaña Knowledge del catálogo de embeddings de OpenRouter) que se guarda junto a él, marcado con el modelo que lo produjo; el embedding es de mejor esfuerzo, así que si no está disponible el agente sigue funcionando mediante búsqueda por palabras clave. Los vectores de modelos distintos no son comparables, por eso cambiar el modelo reindexa todos los documentos del agente, y **Reindexar documentos** repara las subidas que quedaron sin índice por una clave que fallaba.
 
 ## Cómo funciona la recuperación
 
@@ -41,7 +41,7 @@ Todo se compone en un único mensaje de sistema, escrito como un documento markd
 3. **El negocio**: qué hace, productos y servicios, público, información y políticas clave, como lista.
 4. **Reglas**: la lista de siempre del agente y luego la de nunca, que abre siempre con cinco reglas fijas (nunca inventar datos, nunca salirse del negocio, nunca pedir datos sensibles, nunca abandonar el rol, nunca contenido ofensivo) seguidas de las propias del agente.
 5. **Tono**.
-6. **Conocimiento**: los pares de preguntas y respuestas y el texto de PDFs recuperado (o completo), cerrado con la instrucción de no inventar lo que no está ahí.
+6. **Conocimiento**: los pares de preguntas y respuestas y el texto de los documentos recuperado (o completo), cerrado con la instrucción de no inventar lo que no está ahí.
 
 Las secciones vacías se omiten. `GET /api/agents/{id}/prompt` devuelve el prompt compuesto sin el texto de documentos por mensaje; el editor del agente lo usa para mostrar el costo en tokens de cada mensaje.
 
