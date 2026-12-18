@@ -21,7 +21,28 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberModalBottomSheetState
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.OutlinedTextField
@@ -39,6 +60,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -54,7 +76,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.inbox.rules.Connectivity
 import com.example.inbox.rules.Conversations
+import com.example.inbox.rules.InboxRules
 
 @Composable
 fun Avatar(name: String, size: Dp = 48.dp, radius: Dp = 18.dp, fontSize: Int = 19) {
@@ -128,13 +152,29 @@ fun PrimaryButton(label: String, enabled: Boolean = true, busy: Boolean = false,
     }
 }
 
+/** The button of an action that cannot be taken back. */
 @Composable
-fun Pill(label: String, count: String? = null, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun DangerButton(label: String, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
+    val palette = LocalAccent.current.palette
+    val active = enabled && !busy
+    Box(
+        modifier = Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(14.dp))
+            .background(palette.danger.copy(alpha = if (active || busy) 1f else 0.45f))
+            .clickable(enabled = active, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (busy) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+        else Text(label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+fun Pill(label: String, count: String? = null, selected: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     val accent = LocalAccent.current
     val palette = accent.palette
     Row(
-        modifier = modifier.clip(RoundedCornerShape(50)).background(if (selected) accent.tint(0.16f) else palette.canvas)
-            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+        modifier = modifier.alpha(if (enabled) 1f else 0.5f).clip(RoundedCornerShape(50)).background(if (selected) accent.tint(0.16f) else palette.canvas)
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = if (selected) accent.color else palette.muted, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -155,6 +195,19 @@ fun ErrorNotice(message: String, retryLabel: String, onRetry: () -> Unit) {
     ) {
         Text(message, color = palette.danger, modifier = Modifier.weight(1f), fontSize = 14.sp)
         Text(retryLabel, color = palette.danger, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+    }
+}
+
+/** Runs each time the network comes back, which is what turns a cached screen into a current one. */
+@Composable
+fun OnReconnect(action: suspend () -> Unit) {
+    val online = Connectivity.online
+    val current by rememberUpdatedState(action)
+    var wasOnline by remember { mutableStateOf(online) }
+    LaunchedEffect(online) {
+        val returned = online && !wasOnline
+        wasOnline = online
+        if (returned) current()
     }
 }
 
@@ -269,6 +322,39 @@ fun Outlined(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
 
 // MARK: Forms
 
+/** A popup menu on the app's own surface instead of the tinted one Material gives it. */
+@Composable
+fun AppMenu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, containerColor = LocalAccent.current.palette.raised, content = content)
+}
+
+@Composable
+fun AppMenuItem(label: String, icon: ImageVector? = null, danger: Boolean = false, onClick: () -> Unit) {
+    val palette = LocalAccent.current.palette
+    val color = if (danger) palette.danger else palette.ink
+    DropdownMenuItem(text = { Text(label, color = color) }, leadingIcon = icon?.let { { Icon(it, null, tint = color) } }, onClick = onClick)
+}
+
+/**
+ * Puts a value on the clipboard. Android 13 and later confirm a copy
+ * themselves; before that the icon turns into a check for a moment.
+ */
+@Composable
+fun CopyButton(value: String, label: String, copiedLabel: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val accent = LocalAccent.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { delay(1500); copied = false } }
+    Icon(
+        if (copied) Icons.Default.Check else Icons.Default.ContentCopy, contentDescription = if (copied) copiedLabel else label,
+        tint = if (copied) Theme.resolvedGreen else accent.palette.muted,
+        modifier = modifier.size(32.dp).clip(CircleShape).clickable {
+            val done = runCatching { (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, value)) }.isSuccess
+            if (done && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) copied = true
+        }.padding(8.dp),
+    )
+}
+
 @Composable
 fun FieldLabel(text: String, modifier: Modifier = Modifier) {
     Text(text, color = LocalAccent.current.palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = modifier.padding(top = 12.dp, bottom = 6.dp))
@@ -294,7 +380,7 @@ fun FormTextField(value: String, onChange: (String) -> Unit, placeholder: String
 
 /** A tappable row with a label, optional subtitle and a selected state, as a radio or a checkbox. */
 @Composable
-fun ChoiceRow(label: String, subtitle: String? = null, selected: Boolean, checkbox: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+fun ChoiceRow(label: String, subtitle: String? = null, selected: Boolean, checkbox: Boolean = false, enabled: Boolean = true, subtitleLines: Int = 2, onClick: () -> Unit) {
     val accent = LocalAccent.current
     val palette = accent.palette
     Row(
@@ -304,8 +390,9 @@ fun ChoiceRow(label: String, subtitle: String? = null, selected: Boolean, checkb
     ) {
         Column(Modifier.weight(1f)) {
             Text(label, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            if (!subtitle.isNullOrEmpty()) Text(subtitle, color = palette.muted, fontSize = 12.sp, maxLines = 2)
+            if (!subtitle.isNullOrEmpty()) Text(subtitle, color = palette.muted, fontSize = 12.sp, maxLines = subtitleLines)
         }
+        Spacer(Modifier.width(10.dp))
         Box(
             Modifier.size(22.dp).clip(if (checkbox) RoundedCornerShape(6.dp) else CircleShape)
                 .background(if (selected) accent.color else Color.Transparent)
@@ -346,5 +433,57 @@ fun Chip(label: String, dot: Color? = null) {
     Row(Modifier.clip(RoundedCornerShape(8.dp)).background(palette.canvas).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (dot != null) CircleDot(dot, 7.dp)
         Text(label, color = palette.ink, fontSize = 12.sp)
+    }
+}
+
+/**
+ * A bottom sheet with a title, a close control and scrolling content, as tall
+ * as what it holds. While `closeEnabled` is false it stays up, so the answer
+ * to a request in flight has somewhere to land.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SheetScaffold(title: String, closeLabel: String, closeEnabled: Boolean = true, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val palette = LocalAccent.current.palette
+    val canClose by rememberUpdatedState(closeEnabled)
+    val confirm = remember { { value: SheetValue -> value != SheetValue.Hidden || canClose } }
+    ModalBottomSheet(
+        onDismissRequest = { if (canClose) onClose() }, containerColor = palette.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = confirm),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+            Icon(
+                Icons.Default.Close, contentDescription = closeLabel, tint = palette.muted,
+                modifier = Modifier.size(44.dp).alpha(if (closeEnabled) 1f else 0.4f).clickable(enabled = closeEnabled, onClick = onClose).padding(11.dp),
+            )
+        }
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 30.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
+        )
+    }
+}
+
+/**
+ * The sheet every delete goes through: what is lost, that it is final, and a
+ * word to type before the button answers. Typing is what makes a slip of the
+ * finger harmless.
+ */
+@Composable
+fun TypedConfirmationSheet(
+    title: String, detail: String?, warning: String, prompt: String, word: String, confirmLabel: String, closeLabel: String,
+    busy: Boolean, error: String?, onClose: () -> Unit, onConfirm: () -> Unit,
+) {
+    val palette = LocalAccent.current.palette
+    var typed by remember { androidx.compose.runtime.mutableStateOf("") }
+    SheetScaffold(title, closeLabel, closeEnabled = !busy, onClose = onClose) {
+        detail?.let { Text(it, color = palette.ink, fontSize = 15.sp) }
+        Text(warning, color = palette.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        FieldLabel(prompt.replace("{word}", word))
+        FormTextField(typed, { typed = it }, placeholder = word, enabled = !busy)
+        error?.let { Text(it, color = palette.danger, fontSize = 14.sp) }
+        Spacer(Modifier.height(4.dp))
+        DangerButton(confirmLabel, enabled = InboxRules.confirms(typed, word), busy = busy, onClick = onConfirm)
     }
 }

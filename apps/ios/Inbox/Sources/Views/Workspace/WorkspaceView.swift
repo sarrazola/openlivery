@@ -29,6 +29,9 @@ struct TeamView: View {
 struct ReportsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accent) private var accent
+    @State private var pane = Pane.summary
+
+    private enum Pane: Hashable { case summary, conversations }
 
     var body: some View {
         let s = WorkspaceStrings.current
@@ -41,7 +44,17 @@ struct ReportsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(18)
-                ReportsPanel(server: model.server, session: session)
+                Picker("", selection: $pane) {
+                    Text(s.tabSummary).tag(Pane.summary)
+                    Text(s.tabConversations).tag(Pane.conversations)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 4)
+                switch pane {
+                case .summary: ReportsPanel(server: model.server, session: session)
+                case .conversations: ReportConversationsPanel(server: model.server, session: session)
+                }
             }
             .background(accent.palette.surface)
             .toolbar(.hidden, for: .navigationBar)
@@ -62,6 +75,7 @@ struct TeamsPanel: View {
     @State private var creating = false
     @State private var saving = false
     @State private var saveError: String?
+    @State private var confirmDelete = false
     @State private var availabilityBusy = false
     @State private var reload = 0
 
@@ -167,7 +181,22 @@ struct TeamsPanel: View {
             .background(accent.palette.surface)
             .navigationTitle(team == nil ? s.newTeam : s.editTeam)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarLeading) { Button(s.cancel) { creating = false; editing = nil }.disabled(saving) } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button(s.cancel) { creating = false; editing = nil }.disabled(saving) }
+                if team != nil, canManage {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { confirmDelete = true } label: { Image(systemName: "trash").foregroundStyle(accent.palette.danger) }
+                            .disabled(saving)
+                            .accessibilityLabel(s.deleteTeam)
+                    }
+                }
+            }
+            .alert(s.deleteTitle.replacingOccurrences(of: "{name}", with: team?.name ?? ""), isPresented: $confirmDelete) {
+                Button(s.deleteTeam, role: .destructive) { if let team { Task { await remove(team) } } }
+                Button(s.cancel, role: .cancel) {}
+            } message: {
+                Text(s.deleteDescription)
+            }
         }
         .tint(accent.color)
         .interactiveDismissDisabled(saving)
@@ -211,6 +240,19 @@ struct TeamsPanel: View {
         }
     }
 
+    /// Conversations in the team keep their history; they only lose the team.
+    private func remove(_ team: Team) async {
+        guard canManage, !saving else { return }
+        saving = true
+        saveError = nil
+        defer { saving = false }
+        do {
+            try await PortalAPI.deleteTeam(server, session, id: team.id)
+            editing = nil
+            await load()
+        } catch { saveError = handle(error) }
+    }
+
     private func toggleAvailability(_ member: PortalMember) async {
         guard !availabilityBusy else { return }
         availabilityBusy = true
@@ -241,7 +283,7 @@ struct TeamEditor: View {
     @State private var memberIds: [String]
     @State private var isDefault: Bool
 
-    static let channels = ["whatsapp", "whatsapp_cloud", "instagram", "messenger", "widget"]
+    static let channels = InboxRules.inboxChannels
 
     init(team: Team?, members: [PortalMember], saving: Bool, onSave: @escaping (TeamUpdate) -> Void) {
         self.team = team
@@ -316,8 +358,10 @@ struct ReportsPanel: View {
     @State private var fromDate = Calendar.current.date(byAdding: .day, value: -29, to: Date()) ?? Date()
     @State private var toDate = Date()
     @State private var channel = ""
+    @State private var assignee = ""
     @State private var team = ""
     @State private var teams: [Team] = []
+    @State private var members: [PortalMember] = []
     @State private var report: PortalReport?
     @State private var loading = true
     @State private var error: String?
@@ -346,10 +390,16 @@ struct ReportsPanel: View {
                     }
                     .tint(accent.color)
                 }
-                HStack(spacing: 10) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
                     filterMenu(label: channel.isEmpty ? s.allChannels : Conversations.channelName(channel), symbol: "bubble.left.and.bubble.right", active: !channel.isEmpty) {
                         Button(s.allChannels) { channel = "" }
                         ForEach(TeamEditor.channels, id: \.self) { value in Button(Conversations.channelName(value)) { channel = value } }
+                    }
+                    if !members.isEmpty {
+                        filterMenu(label: members.first { $0.id == assignee }.map(Reports.memberName) ?? s.allAgents, symbol: "person", active: !assignee.isEmpty) {
+                            Button(s.allAgents) { assignee = "" }
+                            ForEach(members) { row in Button(Reports.memberName(row)) { assignee = row.id } }
+                        }
                     }
                     if !teams.isEmpty {
                         filterMenu(label: team.isEmpty ? s.allTeams : (teams.first { $0.id == team }?.name ?? s.allTeams), symbol: "person.3", active: !team.isEmpty) {
@@ -457,14 +507,16 @@ struct ReportsPanel: View {
             .padding(20)
         }
         .refreshable { reload += 1 }
-        .task(id: "\(range.from)|\(range.to)|\(channel)|\(team)|\(reload)") {
+        .task(id: "\(range.from)|\(range.to)|\(channel)|\(assignee)|\(team)|\(reload)") {
             loading = true
             report = nil
             error = nil
             if teams.isEmpty { teams = (try? await PortalAPI.teams(server, session)) ?? [] }
+            if members.isEmpty { members = (try? await PortalAPI.members(server, session)) ?? [] }
             do {
                 var filters = range
                 filters.channel = channel.isEmpty ? nil : channel
+                filters.assigneeId = assignee.isEmpty ? nil : assignee
                 filters.teamId = team.isEmpty ? nil : team
                 report = try await PortalAPI.report(server, session, filters)
             } catch is CancellationError {
@@ -479,8 +531,20 @@ struct ReportsPanel: View {
 }
 
 extension ReportsPanel {
-    /// A dropdown that reads as a filter chip, filled when a value is chosen.
-    func filterMenu<Content: View>(label: String, symbol: String, active: Bool, @ViewBuilder content: () -> Content) -> some View {
+    func filterMenu<Content: View>(label: String, symbol: String, active: Bool, @ViewBuilder content: @escaping () -> Content) -> some View {
+        FilterMenu(label: label, symbol: symbol, active: active, content: content)
+    }
+}
+
+/// A dropdown that reads as a filter chip, filled when a value is chosen.
+struct FilterMenu<Content: View>: View {
+    let label: String
+    let symbol: String
+    let active: Bool
+    @ViewBuilder let content: () -> Content
+    @Environment(\.accent) private var accent
+
+    var body: some View {
         Menu { content() } label: {
             HStack(spacing: 6) {
                 Image(systemName: symbol).font(.system(size: 13))

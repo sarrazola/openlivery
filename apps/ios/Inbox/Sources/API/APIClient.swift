@@ -12,6 +12,8 @@ struct APIError: Error, LocalizedError, Equatable {
 
     var errorDescription: String? { message }
     var isUnauthorized: Bool { status == 401 }
+    /// Refused by the app's own gate while the session is checked again, not by the server.
+    var isGated: Bool { status == 428 }
 }
 
 final class APIClient: @unchecked Sendable {

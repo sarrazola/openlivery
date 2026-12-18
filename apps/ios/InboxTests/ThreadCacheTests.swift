@@ -43,6 +43,15 @@ final class ThreadCacheTests: XCTestCase {
         XCTAssertNil(ThreadCache.updatedAt("missing"))
     }
 
+    func testRemoveForgetsOnlyTheNamedThreads() {
+        ThreadCache.save(detail("kept", messages: 2))
+        ThreadCache.save(detail("gone", messages: 2, updatedAt: "2026-02-02T00:00:00Z"))
+        ThreadCache.remove(["gone", "never-saved"])
+        XCTAssertNil(ThreadCache.load("gone"))
+        XCTAssertNil(ThreadCache.updatedAt("gone"))
+        XCTAssertNotNil(ThreadCache.load("kept"))
+    }
+
     func testOldestThreadsLeaveWhenTheLimitIsReachedAndClearRemovesAll() {
         for index in 0..<(ThreadCache.threadLimit + 3) {
             ThreadCache.save(detail("t\(index)", messages: 2))
@@ -56,5 +65,17 @@ final class ThreadCacheTests: XCTestCase {
         XCTAssertNotNil(ThreadCache.load("t\(ThreadCache.threadLimit + 2)"))
         ThreadCache.clear()
         XCTAssertNil(ThreadCache.load("newest"))
+    }
+
+    func testDraftsOnDiskKeepTextOnlyAndTolerateABrokenFile() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "drafts-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertEqual(ComposerDrafts.read(file), [])
+        ComposerDrafts.write([.init(key: "a", text: "hello"), .init(key: "b", text: "")], to: file)
+        XCTAssertEqual(ComposerDrafts.read(file), [.init(key: "a", text: "hello")])
+        try Data("not json".utf8).write(to: file)
+        XCTAssertEqual(ComposerDrafts.read(file), [])
+        ComposerDrafts.write([], to: file)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 }

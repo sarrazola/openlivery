@@ -99,12 +99,58 @@ struct Message: Codable, Equatable, Identifiable {
     var reaction: String?
     var incomingReaction: String?
     var quotedMessageId: String?
+    /// The buttons a template message carried, shown under the bubble and never tappable.
+    var buttons: [MessageButton]?
     var createdAt: String
     var attachments: [Attachment]
 
     var isActivity: Bool { kind == "activity" }
     var isOutgoing: Bool { role == "assistant" }
     var isAI: Bool { isOutgoing && senderType == "ai" }
+}
+
+/// One button of a sent template, as the customer saw it.
+struct MessageButton: Codable, Hashable {
+    var type: String
+    var text: String
+
+    init(type: String, text: String) { self.type = type; self.text = text }
+
+    /// Stored as loose JSON, so a missing key must not cost the whole thread.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = (try? container.decodeIfPresent(String.self, forKey: .type)) ?? ""
+        text = (try? container.decodeIfPresent(String.self, forKey: .text)) ?? ""
+    }
+}
+
+/// The ad or post a conversation started from, as the channel reported it.
+struct Acquisition: Codable, Hashable {
+    var sourceType: String?
+    var sourceUrl: String?
+    var headline: String?
+
+    init(sourceType: String? = nil, sourceUrl: String? = nil, headline: String? = nil) {
+        self.sourceType = sourceType; self.sourceUrl = sourceUrl; self.headline = headline
+    }
+
+    /// A free-form object on the server: only the keys shown are read, each one leniently.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sourceType = try? container.decodeIfPresent(String.self, forKey: .sourceType)
+        sourceUrl = try? container.decodeIfPresent(String.self, forKey: .sourceUrl)
+        headline = try? container.decodeIfPresent(String.self, forKey: .headline)
+    }
+}
+
+/// The facts of a phone call; its transcript is the conversation's messages.
+struct PhoneCall: Codable, Equatable {
+    var caller: String?
+    var startedAt: String?
+    var endedAt: String?
+    var durationSeconds: Double?
+    var costUsd: Double?
+    var summary: String?
 }
 
 struct Conversation: Codable, Hashable, Identifiable {
@@ -135,9 +181,16 @@ struct Conversation: Codable, Hashable, Identifiable {
     var channelCapabilities: ChannelCapabilities?
     var lastInboundAt: String?
     var resolvedAt: String?
+    /// Set while the conversation sits in the archive, out of both inboxes.
+    var archivedAt: String?
     var firstReplyAt: String?
     var takenOverAt: String?
     var waitingSince: String?
+    /// Set while a reply sent from the phone keeps the AI paused.
+    var phonePauseUntil: String?
+    /// Which of the client's accounts on this channel, when it has several.
+    var accountLabel: String?
+    var acquisition: Acquisition?
     var createdAt: String
     var updatedAt: String
 }
@@ -170,9 +223,14 @@ struct ConversationDetail: Codable, Equatable, Identifiable {
     var channelCapabilities: ChannelCapabilities?
     var lastInboundAt: String?
     var resolvedAt: String?
+    var archivedAt: String?
     var firstReplyAt: String?
     var takenOverAt: String?
     var waitingSince: String?
+    var phonePauseUntil: String?
+    var accountLabel: String?
+    var acquisition: Acquisition?
+    var phoneCall: PhoneCall?
     var createdAt: String
     var updatedAt: String
     var messages: [Message]
@@ -185,8 +243,9 @@ struct ConversationDetail: Codable, Equatable, Identifiable {
             unreadCount: unreadCount, assigneeId: assigneeId, assigneeName: assigneeName, teamId: teamId, teamName: teamName,
             replyWindowUntil: replyWindowUntil, replyWindowOpen: replyWindowOpen, humanReplyWindowOpen: humanReplyWindowOpen,
             humanReplyWindowUntil: humanReplyWindowUntil, replyBlockReason: replyBlockReason, socialChannelId: socialChannelId,
-            channelCapabilities: channelCapabilities, lastInboundAt: lastInboundAt, resolvedAt: resolvedAt, firstReplyAt: firstReplyAt,
-            takenOverAt: takenOverAt, waitingSince: waitingSince, createdAt: createdAt, updatedAt: updatedAt
+            channelCapabilities: channelCapabilities, lastInboundAt: lastInboundAt, resolvedAt: resolvedAt, archivedAt: archivedAt, firstReplyAt: firstReplyAt,
+            takenOverAt: takenOverAt, waitingSince: waitingSince, phonePauseUntil: phonePauseUntil, accountLabel: accountLabel,
+            acquisition: acquisition, createdAt: createdAt, updatedAt: updatedAt
         )
     }
 
@@ -200,8 +259,10 @@ struct ConversationDetail: Codable, Equatable, Identifiable {
         replyWindowOpen = conversation.replyWindowOpen; humanReplyWindowOpen = conversation.humanReplyWindowOpen
         humanReplyWindowUntil = conversation.humanReplyWindowUntil; replyBlockReason = conversation.replyBlockReason
         socialChannelId = conversation.socialChannelId; channelCapabilities = conversation.channelCapabilities
-        lastInboundAt = conversation.lastInboundAt; resolvedAt = conversation.resolvedAt; firstReplyAt = conversation.firstReplyAt
-        takenOverAt = conversation.takenOverAt; waitingSince = conversation.waitingSince; createdAt = conversation.createdAt
+        lastInboundAt = conversation.lastInboundAt; resolvedAt = conversation.resolvedAt; archivedAt = conversation.archivedAt
+        firstReplyAt = conversation.firstReplyAt
+        takenOverAt = conversation.takenOverAt; waitingSince = conversation.waitingSince; phonePauseUntil = conversation.phonePauseUntil
+        accountLabel = conversation.accountLabel; acquisition = conversation.acquisition; createdAt = conversation.createdAt
         updatedAt = conversation.updatedAt; messages = []
     }
 }
@@ -214,7 +275,21 @@ struct InboxSummary: Codable, Equatable {
     var unread: Int
     var mine: Int
     var unassigned: Int
+    /// Absent from snapshots saved before the archive existed.
+    var archived: Int?
 }
+
+/// The stored summary of a conversation; `stale` once messages arrived after it.
+struct ConversationSummary: Codable, Equatable {
+    var summary: String?
+    var summaryAt: String?
+    var summaryBy: String?
+    var messageCount: Int
+    var currentMessageCount: Int
+    var stale: Bool
+}
+
+struct BulkResult: Codable { var count: Int }
 
 struct PortalMember: Codable, Equatable, Identifiable {
     var id: String
@@ -262,6 +337,33 @@ struct PortalReport: Codable, Equatable {
     var byDay: [ReportDay]
     var byChannel: [ReportChannel]
     var byAgent: [ReportAgent]
+}
+
+/// One conversation in the reports list: its state, who handled it, timing and counts. No message content.
+struct ConversationReportRow: Codable, Equatable, Identifiable {
+    var id: String
+    var createdAt: String
+    var status: String
+    var archivedAt: String?
+    var mode: String
+    var channel: String
+    var contactName: String?
+    var contactPhone: String?
+    var assigneeName: String?
+    var teamName: String?
+    var firstReplyS: Double?
+    var resolutionS: Double?
+    var inbound: Int
+    var aiReplies: Int
+    var humanReplies: Int
+    var lastMessageAt: String?
+    var acquisition: Acquisition?
+}
+
+/// One page of the reports list, with how many conversations match in all.
+struct ConversationReportPage: Codable, Equatable {
+    var items: [ConversationReportRow]
+    var total: Int
 }
 
 struct PortalChannel: Codable, Equatable, Identifiable {
@@ -336,15 +438,58 @@ struct Contact: Codable, Equatable, Identifiable {
     var phone: String?
     var email: String?
     var notes: String
+    /// Custom field values by the field's key.
+    var attributes: [String: String]?
     var tags: [ContactTag]?
     var createdAt: String
     var updatedAt: String
     var conversationCount: Int
     var openCount: Int
     var lastActivityAt: String?
+    var blockedAt: String?
+    /// Blocked on WhatsApp itself as well, not only inside the inbox.
+    var hardBlocked: Bool?
+
+    var isBlocked: Bool { blockedAt != nil }
 }
 
-struct ContactCreate: Codable { var name: String?; var phone: String; var email: String?; var notes: String? }
+struct ContactCreate: Codable { var name: String?; var phone: String; var email: String?; var notes: String?; var attributes: [String: String]? }
+
+/// A field a contact can hold. Built-ins (name, phone, email) have their own columns.
+struct ContactField: Codable, Equatable, Identifiable {
+    var key: String
+    var label: String
+    var kind: String
+    var description: String
+    var builtin: Bool
+
+    var id: String { key }
+
+    /// What a save sends: every custom field, trimmed, the empty ones included
+    /// so they clear. Nil without definitions, so a save that could not show
+    /// the values never replaces them.
+    static func payload(_ fields: [ContactField], values: [String: String]) -> [String: String]? {
+        guard !fields.isEmpty else { return nil }
+        return Dictionary(fields.map { ($0.key, (values[$0.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The same set, but only when the person changed a custom value. A save
+    /// replaces the whole set on the server, so an edit of the name alone must
+    /// not carry values read earlier over what the agent or a teammate stored since.
+    static func payload(_ fields: [ContactField], values: [String: String], stored: [String: String]) -> [String: String]? {
+        guard let next = payload(fields, values: values) else { return nil }
+        let changed = fields.contains { field in
+            (next[field.key] ?? "") != (stored[field.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return changed ? next : nil
+    }
+}
+
+/// Whether WhatsApp's own block can be placed right now, and why not.
+struct ContactBlockOptions: Codable, Equatable {
+    var hardAvailable: Bool
+    var hardUnavailableReason: String?
+}
 
 /// A PATCH body: an absent field keeps its value, `email: nil` is sent as null to clear it.
 struct ContactUpdate: Encodable {
@@ -352,6 +497,8 @@ struct ContactUpdate: Encodable {
     var phone: String?
     var email: String??
     var notes: String?
+    /// The whole set of custom values at once; an empty value drops its key.
+    var attributes: [String: String]?
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: Keys.self)
@@ -359,28 +506,33 @@ struct ContactUpdate: Encodable {
         if let phone { try container.encode(phone, forKey: .phone) }
         if let email { try container.encode(email, forKey: .email) }
         if let notes { try container.encode(notes, forKey: .notes) }
+        if let attributes { try container.encode(attributes, forKey: .attributes) }
     }
 
-    enum Keys: String, CodingKey { case name, phone, email, notes }
+    enum Keys: String, CodingKey { case name, phone, email, notes, attributes }
 }
 
+/// `channelId` names which of the business's lines sends; without it the
+/// server picks the oldest enabled line of that kind.
 enum ConversationStart: Encodable {
-    case whatsapp(text: String)
-    case whatsappCloud(template: TemplateSend)
+    case whatsapp(text: String, channelId: String?)
+    case whatsappCloud(template: TemplateSend, channelId: String?)
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: Keys.self)
         switch self {
-        case .whatsapp(let text):
+        case .whatsapp(let text, let channelId):
             try container.encode("whatsapp", forKey: .channel)
+            try container.encodeIfPresent(channelId, forKey: .channelId)
             try container.encode(text, forKey: .text)
-        case .whatsappCloud(let template):
+        case .whatsappCloud(let template, let channelId):
             try container.encode("whatsapp_cloud", forKey: .channel)
+            try container.encodeIfPresent(channelId, forKey: .channelId)
             try container.encode(template, forKey: .template)
         }
     }
 
-    enum Keys: String, CodingKey { case channel, text, template }
+    enum Keys: String, CodingKey { case channel, channelId, text, template }
 }
 
 struct DeviceRegistration: Codable { var token: String; var provider: String; var platform: String }

@@ -23,6 +23,35 @@ object Reports {
         return PortalApi.ReportFilters(first.format(isoDay), last.format(isoDay), -offsetSeconds / 60)
     }
 
+    /** The longest range the server answers, counted as the days between its two ends. */
+    const val MAX_SPAN_DAYS = 366L
+
+    /**
+     * A hand-picked range brought to one the server accepts: oldest day
+     * first, nothing after today, and no longer than a year. The end the
+     * person just changed stays put while the other follows.
+     */
+    fun customRange(from: LocalDate, to: LocalDate, movedFrom: Boolean, today: LocalDate = LocalDate.now()): Pair<LocalDate, LocalDate> {
+        var first = minOf(from, today)
+        var last = minOf(to, today)
+        if (first > last) { if (movedFrom) last = first else first = last }
+        if (ChronoUnit.DAYS.between(first, last) > MAX_SPAN_DAYS) {
+            if (movedFrom) last = first.plusDays(MAX_SPAN_DAYS) else first = last.minusDays(MAX_SPAN_DAYS)
+        }
+        return first to last
+    }
+
+    /** The ready-made ranges a history can be narrowed to, as their first and last day. */
+    fun preset(key: String, today: LocalDate = LocalDate.now()): Pair<LocalDate, LocalDate>? = when (key) {
+        "last7" -> today.minusDays(6) to today
+        "last30" -> today.minusDays(29) to today
+        "thisMonth" -> today.withDayOfMonth(1) to today
+        "lastMonth" -> today.minusMonths(1).let { it.withDayOfMonth(1) to it.withDayOfMonth(it.lengthOfMonth()) }
+        else -> null
+    }
+
+    fun isoDay(day: LocalDate): String = day.format(isoDay)
+
     fun spanDays(filters: PortalApi.ReportFilters): Int {
         val a = date(filters.from) ?: return 7
         val b = date(filters.to) ?: return 7

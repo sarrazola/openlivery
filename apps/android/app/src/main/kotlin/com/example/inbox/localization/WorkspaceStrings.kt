@@ -13,6 +13,11 @@ class WorkspaceStrings(
     val started: String, val resolved: String, val openNow: String, val agentsOnline: String, val inbound: String, val humanReplies: String,
     val aiReplies: String, val activeContacts: String, val firstReply: String, val resolutionTime: String, val daily: String, val channelActivity: String,
     val teamActivity: String, val replies: String, val assigned: String, val currentHint: String, val averageHint: String, val settings: String, val noAccess: String,
+    val deleteTeam: String, val deleteTitle: String, val deleteDescription: String, val deleteConfirm: String,
+    val custom: String, val from: String, val to: String, val allAgents: String, val agents: String, val summaryTab: String, val conversationsTab: String,
+    val anyStatus: String, val statusOpen: String, val statusResolved: String, val anyMode: String, val modeAi: String, val modePerson: String,
+    val searchConversations: String, val unknownContact: String, val noRows: String, val noRowsHint: String, val loadMore: String, val unassignedRow: String,
+    val firstReplyShort: String, val resolutionShort: String, val total: String, val openFailed: String,
 ) {
     companion object {
         val current: WorkspaceStrings get() = AppLocale.pick(en, es)
@@ -34,6 +39,13 @@ class WorkspaceStrings(
             currentHint = "Open now follows the selected filters. People online covers the whole workspace. Both are current totals; other figures cover the selected period.",
             averageHint = "Response and resolution times are averages. No data means no qualifying cases in the period.",
             settings = "Settings", noAccess = "Your role does not include reports.",
+            deleteTeam = "Delete team", deleteTitle = "Delete {name}",
+            deleteDescription = "Its conversations keep their history and simply leave the tray. This does not delete any person.", deleteConfirm = "Delete",
+            custom = "Custom", from = "From", to = "To", allAgents = "All agents", agents = "Agents", summaryTab = "Summary", conversationsTab = "Conversations",
+            anyStatus = "Any status", statusOpen = "Open", statusResolved = "Resolved", anyMode = "AI or person", modeAi = "AI", modePerson = "Person",
+            searchConversations = "Search by contact or phone", unknownContact = "Unknown", noRows = "No conversations match these filters",
+            noRowsHint = "Widen the range or clear a filter.", loadMore = "Load more", unassignedRow = "Unassigned",
+            firstReplyShort = "First reply", resolutionShort = "Resolution", total = "Conversations: {count}", openFailed = "Could not open the conversation",
         )
 
         val es = WorkspaceStrings(
@@ -53,6 +65,13 @@ class WorkspaceStrings(
             currentHint = "Abiertas ahora respeta los filtros. Personas en línea incluye todo el equipo. Ambas son cifras actuales; las demás corresponden al período seleccionado.",
             averageHint = "Los tiempos de respuesta y resolución son promedios. Sin datos significa que no hay casos aplicables en el período.",
             settings = "Ajustes", noAccess = "Tu rol no incluye los reportes.",
+            deleteTeam = "Eliminar equipo", deleteTitle = "Eliminar {name}",
+            deleteDescription = "Sus conversaciones conservan el historial y solo salen de la bandeja. Esto no elimina a ninguna persona.", deleteConfirm = "Eliminar",
+            custom = "Otro", from = "Desde", to = "Hasta", allAgents = "Todos los agentes", agents = "Agentes", summaryTab = "Resumen", conversationsTab = "Conversaciones",
+            anyStatus = "Cualquier estado", statusOpen = "Abierta", statusResolved = "Resuelta", anyMode = "IA o persona", modeAi = "IA", modePerson = "Persona",
+            searchConversations = "Buscar por contacto o teléfono", unknownContact = "Desconocido", noRows = "Ninguna conversación coincide con estos filtros",
+            noRowsHint = "Amplía el rango o quita un filtro.", loadMore = "Cargar más", unassignedRow = "Sin asignar",
+            firstReplyShort = "Primera respuesta", resolutionShort = "Resolución", total = "Conversaciones: {count}", openFailed = "No pudimos abrir la conversación",
         )
     }
 }

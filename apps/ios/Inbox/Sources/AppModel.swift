@@ -90,6 +90,7 @@ final class AppModel {
             try? SessionStore.clear()
             SnapshotStore.clear()
             ThreadCache.clear()
+            ComposerDrafts.shared.clear()
             session = nil
             server = ""
             privacyApproved = false

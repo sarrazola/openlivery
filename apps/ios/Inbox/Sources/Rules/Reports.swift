@@ -35,6 +35,29 @@ enum Reports {
         return rest > 0 ? "\(hours) \(s.hours) \(rest) \(s.minutes)" : "\(hours) \(s.hours)"
     }
 
+    /// A person is listed by name, or by e-mail until they set one.
+    static func memberName(_ member: PortalMember) -> String { member.name.isEmpty ? member.email : member.name }
+
+    /// A row's timing in one unit, the way the reports list reads: `45 s`, `12 min`, `1.5 h`.
+    static func compactDuration(_ seconds: Double?, _ s: WorkspaceStrings) -> String {
+        guard let seconds, seconds.isFinite else { return "-" }
+        let value = max(0, seconds)
+        if value < 60 { return "\(Int(value.rounded())) \(s.seconds)" }
+        if value < 3600 { return "\(Int((value / 60).rounded())) \(s.minutes)" }
+        return "\(String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), value / 3600)) \(s.hours)"
+    }
+
+    /// The list's filters for a range of local days, in the zone the phone is in.
+    static func conversationFilters(_ range: PortalAPI.ReportFilters, zone: TimeZone = .current) -> PortalAPI.ReportConversationFilters {
+        PortalAPI.ReportConversationFilters(from: range.from, to: range.to, timeZone: zone.identifier)
+    }
+
+    /// `1–50 of 213`, for a list that grows as more is asked for.
+    static func shownOf(_ template: String, shown: Int, total: Int) -> String {
+        template.replacingOccurrences(of: "{from}", with: shown > 0 ? "1" : "0")
+            .replacingOccurrences(of: "{to}", with: String(shown)).replacingOccurrences(of: "{total}", with: String(total))
+    }
+
     /// `UTC-05:00` for the zone the days were grouped in.
     static func utcLabel(tzOffset: Int) -> String {
         let minutes = -tzOffset

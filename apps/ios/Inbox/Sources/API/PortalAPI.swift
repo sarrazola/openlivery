@@ -8,6 +8,8 @@ enum PortalAPI {
 
     struct ConversationFilters {
         var status: ConversationStatus?
+        /// The archive is its own inbox: it replaces the status filter.
+        var archived = false
         var mode: ConversationMode?
         var assignee: String?
         var team: String?
@@ -21,7 +23,8 @@ enum PortalAPI {
     /// Only advertised filters are sent; the server owns unread and assignment semantics.
     static func conversationQuery(_ options: ConversationFilters) -> String {
         var items: [URLQueryItem] = []
-        if let status = options.status { items.append(URLQueryItem(name: "status", value: status.rawValue)) }
+        if options.archived { items.append(URLQueryItem(name: "archived", value: "1")) }
+        else if let status = options.status { items.append(URLQueryItem(name: "status", value: status.rawValue)) }
         if let mode = options.mode { items.append(URLQueryItem(name: "mode", value: mode.rawValue)) }
         if let assignee = options.assignee, !assignee.isEmpty { items.append(URLQueryItem(name: "assignee", value: assignee)) }
         if let team = options.team, !team.isEmpty { items.append(URLQueryItem(name: "team", value: team)) }
@@ -84,6 +87,51 @@ enum PortalAPI {
     static func assign(_ server: String, _ session: Session, id: String, assigneeId: String) async throws -> ConversationDetail {
         struct Body: Encodable { let assigneeId: String }
         return try await change(server, session, id: id, action: "assignment", method: "POST", body: Body(assigneeId: assigneeId))
+    }
+
+    /// Archiving takes a resolved case out of the inbox; restoring puts it back.
+    static func setArchived(_ server: String, _ session: Session, id: String, archived: Bool) async throws -> ConversationDetail {
+        struct Body: Encodable { let archived: Bool }
+        return try await change(server, session, id: id, action: "archive", method: "PATCH", body: Body(archived: archived))
+    }
+
+    /// Final, and only accepted for an archived conversation.
+    static func deleteConversation(_ server: String, _ session: Session, id: String) async throws {
+        try await client.requestVoid(server, portal(session, "/conversations/\(enc(id))"), method: "DELETE", token: session.token)
+    }
+
+    static func archiveResolved(_ server: String, _ session: Session) async throws -> BulkResult {
+        try await client.request(server, portal(session, "/conversations/archive-resolved"), method: "POST", token: session.token)
+    }
+
+    /// Deletes the given archived conversations. The route also takes no ids and
+    /// then empties the archive, including rows the list never shows (a blocked
+    /// contact's), so this always names what is deleted.
+    static func deleteArchived(_ server: String, _ session: Session, ids: [String]) async throws -> BulkResult {
+        struct Body: Encodable { let ids: [String] }
+        return try await client.request(server, portal(session, "/conversations/delete-archived"), method: "POST", body: Body(ids: ids), token: session.token)
+    }
+
+    /// Every archived conversation the archive lists, whatever filter the screen has on.
+    static func archivedConversationIds(_ server: String, _ session: Session) async throws -> [String] {
+        let page = 200
+        var ids: [String] = []
+        while true {
+            let rows = try await listConversations(server, session, ConversationFilters(archived: true, limit: page, offset: ids.count))
+            ids += rows.map(\.id)
+            if rows.count < page { return ids }
+        }
+    }
+
+    /// The stored summary, if anyone asked for one. Reading it runs no model.
+    static func conversationSummary(_ server: String, _ session: Session, id: String) async throws -> ConversationSummary {
+        try await client.request(server, portal(session, "/conversations/\(enc(id))/summary"), token: session.token)
+    }
+
+    /// Writes the summary with a model call, so it is only sent when a person asks.
+    static func summarize(_ server: String, _ session: Session, id: String, language: String) async throws -> ConversationSummary {
+        struct Body: Encodable { let language: String }
+        return try await client.request(server, portal(session, "/conversations/\(enc(id))/summary"), method: "POST", body: Body(language: language), token: session.token)
     }
 
     static func setTeam(_ server: String, _ session: Session, id: String, teamId: String?) async throws -> ConversationDetail {
@@ -150,21 +198,60 @@ enum PortalAPI {
         try await client.request(server, portal(session, "/teams/\(enc(id))"), method: "PATCH", body: team, token: session.token)
     }
 
+    static func deleteTeam(_ server: String, _ session: Session, id: String) async throws {
+        try await client.requestVoid(server, portal(session, "/teams/\(enc(id))"), method: "DELETE", token: session.token)
+    }
+
     struct ReportFilters {
         var from: String
         var to: String
         var tzOffset: Int
         var channel: String?
+        var assigneeId: String?
         var teamId: String?
     }
 
     static func report(_ server: String, _ session: Session, _ filters: ReportFilters) async throws -> PortalReport {
         var items = [URLQueryItem(name: "from", value: filters.from), URLQueryItem(name: "to", value: filters.to), URLQueryItem(name: "tz_offset", value: String(filters.tzOffset))]
         if let channel = filters.channel, !channel.isEmpty { items.append(URLQueryItem(name: "channel", value: channel)) }
+        if let assignee = filters.assigneeId, !assignee.isEmpty { items.append(URLQueryItem(name: "assignee_id", value: assignee)) }
         if let team = filters.teamId, !team.isEmpty { items.append(URLQueryItem(name: "team_id", value: team)) }
         var components = URLComponents()
         components.queryItems = items
         return try await client.request(server, portal(session, "/reports?\(components.percentEncodedQuery ?? "")"), token: session.token)
+    }
+
+    /// The conversations that started in a range of local days, narrowed the way the reports list is.
+    struct ReportConversationFilters: Equatable {
+        var from: String
+        var to: String
+        /// An IANA zone name: this route groups days by zone, not by offset.
+        var timeZone: String
+        var status = ""
+        var mode = ""
+        var channel = ""
+        var assigneeId = ""
+        var teamId = ""
+        var search = ""
+        var limit = 50
+        var offset = 0
+    }
+
+    /// Newest first, the order the list opens in; empty filters are left out.
+    static func reportConversationsQuery(_ filters: ReportConversationFilters) -> String {
+        var items = [URLQueryItem(name: "from", value: filters.from), URLQueryItem(name: "to", value: filters.to), URLQueryItem(name: "tz", value: filters.timeZone)]
+        let optional = [("status", filters.status), ("mode", filters.mode), ("channel", filters.channel), ("assignee_id", filters.assigneeId),
+                        ("team_id", filters.teamId), ("q", filters.search.trimmingCharacters(in: .whitespacesAndNewlines))]
+        for (name, value) in optional where !value.isEmpty { items.append(URLQueryItem(name: name, value: value)) }
+        items += [URLQueryItem(name: "sort", value: "created_at"), URLQueryItem(name: "order", value: "desc"),
+                  URLQueryItem(name: "limit", value: String(min(200, max(1, filters.limit)))), URLQueryItem(name: "offset", value: String(max(0, filters.offset)))]
+        var components = URLComponents()
+        components.queryItems = items
+        return "?\(components.percentEncodedQuery ?? "")"
+    }
+
+    static func reportConversations(_ server: String, _ session: Session, _ filters: ReportConversationFilters) async throws -> ConversationReportPage {
+        try await client.request(server, portal(session, "/reports/conversations\(reportConversationsQuery(filters))"), token: session.token)
     }
 
     static func setAvailability(_ server: String, _ session: Session, _ availability: Availability) async throws -> PortalMember {
@@ -184,9 +271,19 @@ enum PortalAPI {
         try await client.request(server, portal(session, "/canned-responses"), token: session.token)
     }
 
-    static func contacts(_ server: String, _ session: Session, search: String?, limit: Int, offset: Int) async throws -> [Contact] {
-        let query = conversationQuery(ConversationFilters(search: search, limit: limit, offset: offset))
-        return try await client.request(server, portal(session, "/contacts\(query)"), token: session.token)
+    /// One page of the directory, narrowed by a search, by one tag, or by both.
+    static func contactsQuery(search: String?, tag: String?, limit: Int, offset: Int) -> String {
+        var items: [URLQueryItem] = []
+        if let search = search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty { items.append(URLQueryItem(name: "search", value: search)) }
+        if let tag, !tag.isEmpty { items.append(URLQueryItem(name: "tag", value: tag)) }
+        items += [URLQueryItem(name: "limit", value: String(min(200, max(1, limit)))), URLQueryItem(name: "offset", value: String(max(0, offset)))]
+        var components = URLComponents()
+        components.queryItems = items
+        return "?\(components.percentEncodedQuery ?? "")"
+    }
+
+    static func contacts(_ server: String, _ session: Session, search: String?, tag: String? = nil, limit: Int, offset: Int) async throws -> [Contact] {
+        try await client.request(server, portal(session, "/contacts\(contactsQuery(search: search, tag: tag, limit: limit, offset: offset))"), token: session.token)
     }
 
     static func contact(_ server: String, _ session: Session, id: String) async throws -> Contact {
@@ -201,8 +298,37 @@ enum PortalAPI {
         try await client.request(server, portal(session, "/contacts/\(enc(id))"), method: "PATCH", body: contact, token: session.token)
     }
 
-    static func contactConversations(_ server: String, _ session: Session, id: String) async throws -> [Conversation] {
-        try await client.request(server, portal(session, "/contacts/\(enc(id))/conversations"), token: session.token)
+    /// Folds the contact into `primaryId` and deletes it; the primary comes back.
+    static func mergeContact(_ server: String, _ session: Session, id: String, primaryId: String) async throws -> Contact {
+        struct Body: Encodable { let primaryContactId: String }
+        return try await client.request(server, portal(session, "/contacts/\(enc(id))/merge"), method: "POST", body: Body(primaryContactId: primaryId), token: session.token)
+    }
+
+    /// Final: the contact's conversations and their messages go with it.
+    static func deleteContact(_ server: String, _ session: Session, id: String) async throws {
+        try await client.requestVoid(server, portal(session, "/contacts/\(enc(id))"), method: "DELETE", token: session.token)
+    }
+
+    static func blockOptions(_ server: String, _ session: Session, contactId: String) async throws -> ContactBlockOptions {
+        try await client.request(server, portal(session, "/contacts/\(enc(contactId))/block"), token: session.token)
+    }
+
+    /// `hard` also blocks the person on WhatsApp; unblocking lifts both.
+    static func setBlocked(_ server: String, _ session: Session, contactId: String, blocked: Bool, hard: Bool = false) async throws -> Contact {
+        struct Body: Encodable { let blocked: Bool; let hard: Bool }
+        return try await client.request(server, portal(session, "/contacts/\(enc(contactId))/block"), method: "POST", body: Body(blocked: blocked, hard: hard), token: session.token)
+    }
+
+    static func contactFields(_ server: String, _ session: Session) async throws -> [ContactField] {
+        try await client.request(server, portal(session, "/contact-fields"), token: session.token)
+    }
+
+    /// A contact's cases, newest first; `range` keeps those opened between two days, both included.
+    static func contactConversations(_ server: String, _ session: Session, id: String, range: HistoryRange.Days? = nil) async throws -> [Conversation] {
+        var components = URLComponents()
+        if let range { components.queryItems = [URLQueryItem(name: "since", value: range.since), URLQueryItem(name: "until", value: range.until)] }
+        let query = components.percentEncodedQuery.map { "?\($0)" } ?? ""
+        return try await client.request(server, portal(session, "/contacts/\(enc(id))/conversations\(query)"), token: session.token)
     }
 
     static func startConversation(_ server: String, _ session: Session, contactId: String, _ payload: ConversationStart) async throws -> ConversationDetail {

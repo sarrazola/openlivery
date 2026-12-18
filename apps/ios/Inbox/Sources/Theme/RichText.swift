@@ -8,11 +8,16 @@ import SwiftUI
 /// the app showing raw text the rest of the product formats. Only bold, italics
 /// and inline code are handled: a chat bubble has no use for headings or tables.
 enum RichText {
-    private static let pattern = try! NSRegularExpression(pattern: "(\\*\\*[^*]+\\*\\*|\\*[^*\\n]+\\*|_[^_\\n]+_|`[^`\\n]+`)")
+    // A single asterisk or underscore only opens emphasis when it hugs the
+    // text, so "2 * 3" and "order_id" stay as typed.
+    private static let pattern = try! NSRegularExpression(pattern: "(\\*\\*[^*\\n]+\\*\\*|\\*(?=\\S)[^*\\n]+(?<=\\S)\\*|(?<![\\w_])_(?=\\S)[^_\\n]+(?<=\\S)_(?![\\w_])|`[^`\\n]+`)")
+    private static let bullet = try! NSRegularExpression(pattern: "(?m)^(\\s*)[-*]\\s+")
 
     static func attributed(_ text: String) -> AttributedString {
         guard !text.isEmpty else { return AttributedString() }
         var result = AttributedString()
+        // A list marker is not emphasis: drawn as a bullet before the inline pass sees its asterisk.
+        let text = bullet.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "$1\u{2022} ")
         let nsText = text as NSString
         var cursor = 0
         for match in pattern.matches(in: text, range: NSRange(location: 0, length: nsText.length)) {

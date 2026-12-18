@@ -10,7 +10,7 @@ package com.example.inbox.localization
  */
 class Strings(
     val signIn: SignIn, val inbox: Inbox, val list: ListCopy, val chat: Chat, val composer: Composer,
-    val attachment: AttachmentCopy, val channels: Channels, val `when`: When, val errors: Errors,
+    val attachment: AttachmentCopy, val channels: Channels, val `when`: When, val errors: Errors, val archive: Archive,
 ) {
     class SignIn(
         val title: String, val subtitle: String, val serverLabel: String, val serverPlaceholder: String, val serverHint: String,
@@ -44,9 +44,15 @@ class Strings(
         val micDeniedTitle: String, val micDeniedBody: String, val recordFailedTitle: String, val recordFailedBody: String,
     )
     class AttachmentCopy(val imageUnavailable: String, val generic: String, val image: String, val play: String, val pause: String)
-    class Channels(val whatsapp: String, val instagram: String, val messenger: String, val widget: String, val playground: String)
+    class Channels(val whatsapp: String, val instagram: String, val messenger: String, val widget: String, val playground: String, val telegram: String, val phone: String)
     class When(val today: String, val yesterday: String)
     class Errors(val unreachable: String, val generic: String, val sendFile: String)
+    class Archive(
+        val title: String, val open: String, val back: String, val empty: String, val archiveAll: String, val archiveAllTitle: String,
+        val archiveAllCopy: String, val deleteAll: String, val deleteAllTitle: String, val deleteAllCopy: String, val archive: String,
+        val restore: String, val delete: String, val badge: String, val locked: String, val deleteTitle: String, val deleteCopy: String,
+        val typeToConfirm: String, val deleteWord: String, val deleteUltimatum: String,
+    )
 
     companion object {
         val current: Strings get() = AppLocale.pick(en, es)
@@ -102,11 +108,23 @@ class Strings(
                 recordFailedTitle = "Could not start recording", recordFailedBody = "Try again in a moment.",
             ),
             attachment = AttachmentCopy(imageUnavailable = "Image unavailable", generic = "Attachment", image = "Attached image", play = "Play voice note", pause = "Pause voice note"),
-            channels = Channels(whatsapp = "WhatsApp", instagram = "Instagram", messenger = "Facebook Messenger", widget = "Web chat", playground = "Playground"),
+            channels = Channels(whatsapp = "WhatsApp", instagram = "Instagram", messenger = "Facebook Messenger", widget = "Web chat", playground = "Playground", telegram = "Telegram", phone = "Phone calls"),
             `when` = When(today = "Today", yesterday = "Yesterday"),
             errors = Errors(
                 unreachable = "Could not reach that server. Check the address and that you are on the same network.",
                 generic = "Something went wrong", sendFile = "Could not send that file",
+            ),
+            archive = Archive(
+                title = "Archived", open = "Archived conversations", back = "Back to inbox", empty = "No archived conversations",
+                archiveAll = "Archive all resolved", archiveAllTitle = "Archive every resolved conversation?",
+                archiveAllCopy = "Every resolved conversation ({count}) leaves this inbox and moves to Archived, where you can restore or delete them. Reports keep counting them.",
+                deleteAll = "Delete all archived", deleteAllTitle = "Delete every archived conversation?",
+                deleteAllCopy = "Archived conversations to remove: {count}. Their messages and attachments are removed from the database with them.",
+                archive = "Archive", restore = "Restore", delete = "Delete", badge = "Archived", locked = "This conversation is archived.",
+                deleteTitle = "Delete the conversation with {title}?",
+                deleteCopy = "The conversation, its messages and attachments are removed from the database.",
+                typeToConfirm = "Type \"{word}\" to confirm", deleteWord = "delete",
+                deleteUltimatum = "This is final: they leave the reports too, and nothing can bring them back.",
             ),
         )
 
@@ -127,7 +145,7 @@ class Strings(
                 serverTitle = "Conéctate a tu servidor", connect = "Continuar",
             ),
             inbox = Inbox(
-                title = "Bandeja de entrada", all = "Todas", unread = "No leídas", mine = "Asignadas", ai = "IA", open = "Abiertas", resolved = "Resueltas",
+                title = "Bandeja de entrada", all = "Todas", unread = "Sin leer", mine = "Mías", ai = "IA", open = "Abiertas", resolved = "Resueltas",
                 search = "Busca un nombre, teléfono o mensaje", filters = "Filtros", teams = "Equipos", allTeams = "Todos los equipos", allChannels = "Todos los canales",
                 done = "Listo", retry = "Reintentar", loadingMore = "Cargando más…", loadMore = "Cargar más",
                 noResults = "No hay conversaciones que coincidan", noResultsBody = "Prueba otra búsqueda o filtro.", clearFilters = "Quitar filtros",
@@ -161,11 +179,23 @@ class Strings(
                 recordFailedTitle = "No pudimos empezar a grabar", recordFailedBody = "Inténtalo de nuevo en un momento.",
             ),
             attachment = AttachmentCopy(imageUnavailable = "La imagen no está disponible", generic = "Adjunto", image = "Imagen adjunta", play = "Reproducir la nota de voz", pause = "Pausar la nota de voz"),
-            channels = Channels(whatsapp = "WhatsApp", instagram = "Instagram", messenger = "Facebook Messenger", widget = "Chat web", playground = "Pruebas"),
+            channels = Channels(whatsapp = "WhatsApp", instagram = "Instagram", messenger = "Facebook Messenger", widget = "Chat web", playground = "Pruebas", telegram = "Telegram", phone = "Llamadas"),
             `when` = When(today = "Hoy", yesterday = "Ayer"),
             errors = Errors(
                 unreachable = "No pudimos llegar a ese servidor. Revisa la dirección y que estés en la misma red.",
                 generic = "Algo salió mal", sendFile = "No se pudo enviar ese archivo",
+            ),
+            archive = Archive(
+                title = "Archivadas", open = "Conversaciones archivadas", back = "Volver a la bandeja", empty = "No hay conversaciones archivadas",
+                archiveAll = "Archivar todas las resueltas", archiveAllTitle = "¿Archivar todas las conversaciones resueltas?",
+                archiveAllCopy = "Todas las conversaciones resueltas ({count}) salen de esta bandeja y pasan a Archivadas, donde puedes restaurarlas o eliminarlas. Los reportes las siguen contando.",
+                deleteAll = "Eliminar todas las archivadas", deleteAllTitle = "¿Eliminar todas las conversaciones archivadas?",
+                deleteAllCopy = "Conversaciones archivadas que se borran: {count}. Sus mensajes y adjuntos se borran de la base de datos con ellas.",
+                archive = "Archivar", restore = "Restaurar", delete = "Eliminar", badge = "Archivada", locked = "Esta conversación está archivada.",
+                deleteTitle = "¿Eliminar la conversación con {title}?",
+                deleteCopy = "La conversación, sus mensajes y sus adjuntos se borran de la base de datos.",
+                typeToConfirm = "Escribe \"{word}\" para confirmar", deleteWord = "eliminar",
+                deleteUltimatum = "Es definitivo: también salen de los reportes y no hay forma de recuperarlas.",
             ),
         )
     }

@@ -54,7 +54,7 @@ xcodebuild -project Inbox.xcodeproj -scheme Inbox \
 - The privacy screen is shown until the person accepts the disclosure the server
   returns; the acceptance is stored as a fingerprint of that disclosure, so a
   new destination or version asks again.
-- Drafts live in memory for the session and are cleared on sign-out.
+- A draft's text is kept on the device per conversation, 50 at most, and survives a restart; a staged file is kept only while the app runs. Sign-out and a rejected session remove them.
 - The first page of the open inbox, the session's identity and the threads
   opened most recently (30 at most, each cut to its latest 60 messages, text
   only) are kept on disk, device-only, excluded from backups and without the
@@ -62,4 +62,12 @@ xcodebuild -project Inbox.xcodeproj -scheme Inbox \
   cached copy, both read offline, and everything refreshes the moment the
   network is back. The inbox fetches its ten newest open threads ahead.
   Screens with nothing yet draw placeholders in the shape of their rows.
-  Sign-out and a rejected session remove the files.
+  Sign-out and a rejected session remove the files, and deleting a
+  conversation or a contact removes its threads.
+- A phone call shows as a conversation: its facts and summary sit above the
+  transcript, and the footer says it cannot be answered in writing instead of
+  offering a composer. The server exposes no recording, so there is nothing to
+  play. Calls appear in the inbox but its channel filter leaves them out,
+  because the conversation list does not accept that channel as a filter.
+- The reports list of conversations is the web's table drawn as cards, newest
+  first and paged on demand. Its CSV export and column picker stay on the web.

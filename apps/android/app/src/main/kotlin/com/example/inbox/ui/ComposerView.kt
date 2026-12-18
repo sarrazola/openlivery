@@ -78,6 +78,9 @@ fun ComposerView(
     draft: String, onDraft: (String) -> Unit,
     onSavedReplies: (() -> Unit)?,
     onSendText: (String) -> Unit, onSendFile: (OutgoingFile, String) -> Unit,
+    onAttachmentSelected: (() -> Unit)? = null,
+    /** A file staged in an earlier visit to this thread, and where a change to it is reported. */
+    stagedFile: OutgoingFile? = null, onStagedFile: ((OutgoingFile?) -> Unit)? = null,
 ) {
     val s = Strings.current.composer
     val c = ChatStrings.current
@@ -86,7 +89,8 @@ fun ComposerView(
     val context = LocalContext.current
     val hasCamera = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
     val recorder = remember { Recorder(context) }
-    var pending by remember { mutableStateOf<OutgoingFile?>(null) }
+    // The cache it was staged in may have been emptied since.
+    var pending by remember { mutableStateOf(stagedFile?.takeIf { it.file.exists() }) }
     var attachMenu by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var cameraTarget by remember { mutableStateOf<File?>(null) }
@@ -136,6 +140,7 @@ fun ComposerView(
         if (granted) { if (!recorder.start()) notice = c.micUnavailable } else notice = c.micUnavailable
     }
 
+    LaunchedEffect(pending) { onStagedFile?.invoke(pending); if (pending != null) onAttachmentSelected?.invoke() }
     LaunchedEffect(recorder.state) { while (recorder.state == Recorder.State.RECORDING) { recorder.tick(); delay(150) } }
 
     Column(Modifier.fillMaxWidth().background(palette.surface)) {

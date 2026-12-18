@@ -2,8 +2,11 @@ package com.example.inbox.rules
 
 import com.example.inbox.api.Conversation
 import com.example.inbox.api.ConversationDetail
+import com.example.inbox.api.PortalChannel
 import com.example.inbox.localization.Strings
 import com.example.inbox.localization.WorkspaceStrings
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * What to call a conversation.
@@ -34,6 +37,8 @@ object Conversations {
             "playground" -> s.playground
             "instagram" -> s.instagram
             "messenger" -> s.messenger
+            "telegram" -> s.telegram
+            "phone" -> s.phone
             else -> channel
         }
     }
@@ -45,8 +50,49 @@ object Conversations {
         "instagram" -> "Instagram"
         "messenger" -> "Facebook Messenger"
         "widget" -> WorkspaceStrings.current.web
+        "telegram" -> "Telegram"
+        "phone" -> Strings.current.channels.phone
         else -> channel
     }
+
+    /** The name a line goes by where it stands on its own: the one it was given, else the end of its number. */
+    fun lineName(line: PortalChannel): String? {
+        line.label?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val digits = (line.phoneNumber ?: "").filter { it.isDigit() }
+        return if (digits.length >= 4) "···" + digits.takeLast(4) else line.displayName?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Whether a conversation runs on this line. A row names its account only
+     * when the line was given a name or the business has several on the
+     * channel, so without a name the channel settles it only for a single line.
+     */
+    fun runsOn(c: Conversation, line: PortalChannel, lines: List<PortalChannel>): Boolean {
+        if (c.channel != line.channel) return false
+        val account = c.accountLabel?.trim() ?: ""
+        if (account.isEmpty()) return lines.count { it.channel == line.channel } == 1
+        return account == lineName(line)
+    }
+
+    /** A call's length as a clock reads it: 125 seconds is 2:05. */
+    fun callDuration(seconds: Int?): String {
+        val value = maxOf(0, seconds ?: 0)
+        return String.format(java.util.Locale.ROOT, "%d:%02d", value / 60, value % 60)
+    }
+
+    /** What a call cost, to the tenth of a cent, written the same in every language: `$0.042`. */
+    fun callCost(usd: Double): String = String.format(java.util.Locale.ROOT, "$%.3f", usd)
+
+    /** Where the conversation came from, when an ad or a post brought it: `post`, `ad`, or nothing. */
+    fun acquisitionKind(acquisition: JsonObject?): String? {
+        val source = acquisition?.text("source_type") ?: return null
+        return if (source == "post") "post" else "ad"
+    }
+
+    /** The ad's headline, or its link when it has none. */
+    fun acquisitionDetail(acquisition: JsonObject?): String? = acquisition?.text("headline") ?: acquisition?.text("source_url")
+
+    private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }
 
     /** Who this conversation is with. */
     fun name(c: Conversation): String {

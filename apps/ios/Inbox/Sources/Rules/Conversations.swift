@@ -27,8 +27,17 @@ enum Conversations {
         case "playground": return s.playground
         case "instagram": return s.instagram
         case "messenger": return s.messenger
+        case "telegram": return s.telegram
+        case "phone": return s.phone
         default: return channel
         }
+    }
+
+    /// The channel, and which of the client's accounts on it when the server names one.
+    static func channelLine(_ channel: String, account: String?) -> String {
+        let label = channelLabel(channel)
+        guard let account = account?.trimmingCharacters(in: .whitespaces), !account.isEmpty else { return label }
+        return "\(label) · \(account)"
     }
 
     /// A longer label where WhatsApp Business is distinguished from the bridge.
@@ -38,6 +47,8 @@ enum Conversations {
         case "whatsapp": return "WhatsApp"
         case "instagram": return "Instagram"
         case "messenger": return "Facebook Messenger"
+        case "telegram": return "Telegram"
+        case "phone": return Strings.current.channels.phone
         case "widget": return WorkspaceStrings.current.web
         default: return channel
         }
@@ -49,6 +60,8 @@ enum Conversations {
         switch channel {
         case "instagram": return "camera"
         case "messenger": return "bubble.left.and.bubble.right"
+        case "telegram": return "paperplane"
+        case "phone": return "phone"
         case "playground": return "flask"
         default: return "globe"
         }

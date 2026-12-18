@@ -16,7 +16,7 @@ struct MainTabsView: View {
                         ChatView(conversation: conversation)
                     }
             }
-            .tabItem { Label(s.title, systemImage: "bubble.left.and.bubble.right") }
+            .tabItem { Label(s.tabTitle, systemImage: "bubble.left.and.bubble.right") }
             .tag(AppModel.Tab.inbox)
 
             NavigationStack(path: $model.contactsPath) {

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The inbox: open and resolved cases, folders, search, team and channel filters.
+/// The inbox: open, resolved and archived cases, folders, search, team and channel filters.
 struct ConversationsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accent) private var accent
@@ -9,8 +9,10 @@ struct ConversationsView: View {
     @State private var sheet: Sheet?
     @State private var confirmSignOut = false
     @State private var linkFailure: AppModel.AlertContent?
+    @State private var confirmArchiveAll = false
+    @State private var bulkFailure: AppModel.AlertContent?
 
-    private enum Sheet: String, Identifiable { case filters, account; var id: String { rawValue } }
+    private enum Sheet: String, Identifiable { case filters, account, deleteArchived; var id: String { rawValue } }
     private static let pageSize = 40
 
     var body: some View {
@@ -51,7 +53,11 @@ struct ConversationsView: View {
                 await store.start(server, session)
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { Task { await store.load(server, session, reset: true) } }
+                store.foreground = phase == .active
+                if phase == .active, !model.privacyChecking { Task { await store.load(server, session, reset: true) } }
+            }
+            .onChange(of: model.privacyChecking) { _, checking in
+                if !checking { Task { await store.load(server, session, reset: true) } }
             }
             .onChange(of: Connectivity.shared.online) { _, online in
                 if online { Task { await store.load(server, session, reset: true) } }
@@ -63,8 +69,20 @@ struct ConversationsView: View {
                 switch which {
                 case .filters: filtersSheet(session: session)
                 case .account: accountSheet(server: server, session: session)
+                case .deleteArchived: deleteArchivedSheet(server: server, session: session)
                 }
             }
+            .alert(s.archive.archiveAllTitle, isPresented: $confirmArchiveAll) {
+                Button(s.archive.archiveAll) {
+                    Task {
+                        if !(await store.archiveResolved(server, session)) { bulkFailure = AppModel.AlertContent(title: store.bulkError ?? s.errors.generic, message: nil) }
+                    }
+                }
+                Button(s.inbox.cancel, role: .cancel) {}
+            } message: {
+                Text(s.archive.archiveAllCopy.replacingOccurrences(of: "{count}", with: String(store.summary?.resolved ?? store.items.count)))
+            }
+            .alert(item: $bulkFailure) { Alert(title: Text($0.title)) }
             .alert(s.inbox.signOutTitle, isPresented: $confirmSignOut) {
                 Button(s.inbox.signOut, role: .destructive) { sheet = nil; Task { await model.signOut() } }
                 Button(s.inbox.cancel, role: .cancel) {}
@@ -103,22 +121,29 @@ struct ConversationsView: View {
         let s = Strings.current.inbox
         return VStack(alignment: .leading, spacing: 12) {
             SearchField(text: $store.search, placeholder: s.search)
-            HStack(spacing: 10) {
-                Picker("", selection: $store.status) {
-                    Text("\(s.open) \(store.summary.map { String($0.open) } ?? "")").tag(ConversationStatus.open)
-                    Text("\(s.resolved) \(store.summary.map { String($0.resolved) } ?? "")").tag(ConversationStatus.resolved)
+            if store.inbox == .archived {
+                archiveHeader(session: session)
+            } else {
+                HStack(spacing: 10) {
+                    Picker("", selection: Binding(get: { store.inbox }, set: { store.show($0) })) {
+                        Text("\(s.open) \(store.summary.map { String($0.open) } ?? "")").tag(ConversationsStore.Inbox.open)
+                        Text("\(s.resolved) \(store.summary.map { String($0.resolved) } ?? "")").tag(ConversationsStore.Inbox.resolved)
+                    }
+                    .pickerStyle(.segmented)
+                    filterButton
                 }
-                .pickerStyle(.segmented)
-                .onChange(of: store.status) { _, _ in store.folder = .all }
-                Button { sheet = .filters } label: {
-                    Image(systemName: "slider.horizontal.3").foregroundStyle(accent.color)
-                        .frame(width: 45, height: 36)
-                        .background(store.filterActive ? accent.tint() : accent.palette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(store.filterActive ? accent.color : accent.palette.line, lineWidth: 1))
+                // The way into the archive shows only when it holds something.
+                if let archived = store.summary?.archived, archived > 0 {
+                    Button { store.show(.archived) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "archivebox").font(.caption)
+                            Text("\(Strings.current.archive.open) · \(archived)").font(.subheadline)
+                        }
+                        .foregroundStyle(accent.color)
+                    }
                 }
-                .accessibilityLabel(s.filters)
             }
-            if store.status == .open {
+            if store.inbox == .open {
                 HStack(spacing: 8) {
                     ForEach(folders(session), id: \.self) { folder in
                         let count = folderCount(folder)
@@ -152,6 +177,55 @@ struct ConversationsView: View {
         .padding(.bottom, -8)
     }
 
+    /// Both bulk actions reach past what a search or filter shows, so they are
+    /// offered only on the whole list.
+    private func canBulk(_ session: Session) -> Bool {
+        session.has("inbox.delete") && store.query.isEmpty && !store.filterActive
+    }
+
+    private var filterButton: some View {
+        Button { sheet = .filters } label: {
+            Image(systemName: "slider.horizontal.3").foregroundStyle(accent.color)
+                .frame(width: 45, height: 36)
+                .background(store.filterActive ? accent.tint() : accent.palette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(store.filterActive ? accent.color : accent.palette.line, lineWidth: 1))
+        }
+        .accessibilityLabel(Strings.current.inbox.filters)
+    }
+
+    private func archiveHeader(session: Session) -> some View {
+        let a = Strings.current.archive
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Button { store.show(.open) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left").font(.caption.weight(.semibold))
+                        Text(a.back).font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(accent.color)
+                }
+                Spacer()
+                HStack(spacing: 5) {
+                    Image(systemName: "archivebox").font(.caption)
+                    Text("\(a.title)\(store.summary?.archived.map { " · \($0)" } ?? "")").font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(accent.palette.ink)
+                // A team or channel chosen before still narrows the archive, so it stays in reach.
+                filterButton
+            }
+            if canBulk(session), !store.items.isEmpty {
+                Button { store.bulkError = nil; sheet = .deleteArchived } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "trash").font(.caption)
+                        Text(a.deleteAll).font(.subheadline)
+                    }
+                    .foregroundStyle(accent.palette.danger)
+                }
+                .disabled(store.bulkBusy)
+            }
+        }
+    }
+
     private func folders(_ session: Session) -> [ConversationsStore.Folder] {
         session.userId == nil ? [.all, .unread, .ai] : [.all, .unread, .mine, .ai]
     }
@@ -181,15 +255,18 @@ struct ConversationsView: View {
     private func list(server: String, session: Session) -> some View {
         let s = Strings.current
         let filtered = !store.query.isEmpty || !store.team.isEmpty || !store.channel.isEmpty || store.folder != .all
+        let archive = store.inbox == .archived
         return List {
             if store.items.isEmpty {
                 VStack(spacing: 8) {
-                    Image(systemName: store.status == .resolved ? "checkmark.circle" : "bubble.left.and.bubble.right")
+                    Image(systemName: archive ? "archivebox" : store.inbox == .resolved ? "checkmark.circle" : "bubble.left.and.bubble.right")
                         .font(.system(size: 30)).foregroundStyle(accent.color)
                         .padding(20).background(accent.tint(), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
                         .padding(.bottom, 10)
-                    Text(filtered ? s.inbox.noResults : s.list.emptyTitle).font(.headline).foregroundStyle(accent.palette.ink).multilineTextAlignment(.center)
-                    Text(filtered ? s.inbox.noResultsBody : s.list.emptyBody).font(.subheadline).foregroundStyle(accent.palette.muted).multilineTextAlignment(.center)
+                    Text(filtered ? s.inbox.noResults : archive ? s.archive.empty : s.list.emptyTitle).font(.headline).foregroundStyle(accent.palette.ink).multilineTextAlignment(.center)
+                    if filtered || !archive {
+                        Text(filtered ? s.inbox.noResultsBody : s.list.emptyBody).font(.subheadline).foregroundStyle(accent.palette.muted).multilineTextAlignment(.center)
+                    }
                     if filtered { Button(s.inbox.clearFilters) { store.clearFilters() }.foregroundStyle(accent.color).fontWeight(.semibold).padding(.top, 8) }
                 }
                 .frame(maxWidth: .infinity)
@@ -214,7 +291,24 @@ struct ConversationsView: View {
                     .listRowBackground(accent.palette.surface)
                     .onTapGesture { Task { await store.load(server, session, append: true) } }
             }
+            // Offered at the end of the list, once all of it has been paged in.
+            if store.inbox == .resolved, !store.hasMore, !store.loadingMore, store.items.count > 1, canBulk(session) {
+                Button { confirmArchiveAll = true } label: {
+                    HStack(spacing: 6) {
+                        if store.bulkBusy { ProgressView().tint(accent.color) } else { Image(systemName: "archivebox").font(.caption) }
+                        Text(s.archive.archiveAll).font(.subheadline)
+                    }
+                    .foregroundStyle(accent.color)
+                    .frame(maxWidth: .infinity, minHeight: 56)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(store.bulkBusy)
+                .listRowSeparator(.hidden)
+                .listRowBackground(accent.palette.surface)
+            }
         }
+        .id(store.filterKey)
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.immediately)
@@ -225,7 +319,7 @@ struct ConversationsView: View {
         let s = Strings.current.inbox
         return SheetScaffold(title: s.filters, onClose: { sheet = nil }) {
             Text(s.allChannels).font(.subheadline).foregroundStyle(accent.palette.muted).padding(.top, 4)
-            ForEach(["", "whatsapp", "whatsapp_cloud", "instagram", "messenger", "widget"], id: \.self) { value in
+            ForEach([""] + InboxRules.inboxChannels, id: \.self) { value in
                 ActionRow(label: value.isEmpty ? s.allChannels : Conversations.channelName(value), selected: store.channel == value) { store.channel = value }
             }
             Text(s.teams).font(.subheadline).foregroundStyle(accent.palette.muted).padding(.top, 12)
@@ -235,6 +329,22 @@ struct ConversationsView: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func deleteArchivedSheet(server: String, session: Session) -> some View {
+        let a = Strings.current.archive
+        return SheetScaffold(title: a.delete, closeDisabled: store.bulkBusy, onClose: { sheet = nil }) {
+            TypedConfirmationForm(
+                title: a.deleteAllTitle,
+                detail: a.deleteAllCopy.replacingOccurrences(of: "{count}", with: String(store.summary?.archived ?? store.items.count)),
+                warning: a.deleteUltimatum, prompt: a.typeToConfirm.replacingOccurrences(of: "{word}", with: a.deleteWord), word: a.deleteWord,
+                confirmLabel: a.deleteAll, busy: store.bulkBusy, error: store.bulkError
+            ) {
+                Task { if await store.deleteArchived(server, session) { sheet = nil } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .interactiveDismissDisabled(store.bulkBusy)
     }
 
     private func accountSheet(server: String, session: Session) -> some View {
@@ -294,6 +404,7 @@ struct ConversationRow: View {
         let name = Conversations.name(item)
         let unread = item.mode == .human && item.unreadCount > 0
         let owner = item.mode == .ai ? s.inbox.aiHandling : (item.assigneeName ?? s.inbox.legacyHuman)
+        let archived = item.archivedAt != nil
         HStack(alignment: .top, spacing: 13) {
             Avatar(name: name)
                 .overlay(alignment: .bottomTrailing) {
@@ -321,12 +432,12 @@ struct ConversationRow: View {
                     }
                 }
                 HStack(spacing: 4) {
-                    Image(systemName: item.status == .resolved ? "checkmark.circle" : item.mode == .ai ? "sparkles" : "person")
+                    Image(systemName: archived ? "archivebox" : item.status == .resolved ? "checkmark.circle" : item.mode == .ai ? "sparkles" : "person")
                         .font(.system(size: 11)).foregroundStyle(accent.palette.muted)
-                    Text((item.status == .resolved ? s.inbox.resolved : owner) + (item.teamName.map { " · \($0)" } ?? ""))
+                    Text((archived ? s.archive.badge : item.status == .resolved ? s.inbox.resolved : owner) + (item.teamName.map { " · \($0)" } ?? ""))
                         .font(.caption2).foregroundStyle(accent.palette.muted).lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(Conversations.channelLabel(item.channel)).font(.system(size: 10)).foregroundStyle(accent.palette.muted)
+                    Text(Conversations.channelLine(item.channel, account: item.accountLabel)).font(.system(size: 10)).foregroundStyle(accent.palette.muted).lineLimit(1)
                 }
                 .padding(.top, 3)
             }
@@ -344,11 +455,13 @@ struct ConversationRow: View {
 @Observable
 final class ConversationsStore {
     enum Folder: Hashable { case all, unread, mine, ai }
+    /// The archive is a third inbox beside open and resolved, not a folder of either.
+    enum Inbox: String, Hashable { case open, resolved, archived }
 
     var items: [Conversation] = []
     var summary: InboxSummary?
     var teams: [Team] = []
-    var status: ConversationStatus = .open
+    private(set) var inbox: Inbox = .open
     var folder: Folder = .all
     var team = ""
     var channel = ""
@@ -359,20 +472,54 @@ final class ConversationsStore {
     var loadingMore = false
     var hasMore = false
     var error: String?
+    var bulkBusy = false
+    var bulkError: String?
+
+    /// False while the app is in the background: the poll waits instead of asking.
+    var foreground = true
+
+    /// What a filter last showed, so going back to it draws at once.
+    private struct Page { var items: [Conversation]; var nextOffset: Int; var hasMore: Bool }
 
     private static let pageSize = 40
+    private static let rememberedFilters = 8
     private var nextOffset = 0
     private var requestId = 0
     private var fetching = false
     private var pollTask: Task<Void, Never>?
     private var contextLoaded = false
+    private var shownKey: String?
+    private var pages: [String: Page] = [:]
+    private var pageOrder: [String] = []
 
     var query: String { search.trimmingCharacters(in: .whitespaces) }
     var filterActive: Bool { !team.isEmpty || !channel.isEmpty }
     /// The unfiltered open list: the one view the launch snapshot keeps.
-    private var isDefaultView: Bool { status == .open && folder == .all && query.isEmpty && team.isEmpty && channel.isEmpty }
-    /// Changing any of these restarts the list from the first page.
-    var filterKey: String { "\(status.rawValue)|\(folder)|\(team)|\(channel)|\(query)" }
+    private var isDefaultView: Bool { inbox == .open && folder == .all && query.isEmpty && team.isEmpty && channel.isEmpty }
+    /// Changing any of these shows another list.
+    var filterKey: String { "\(scopeKey)|\(query)" }
+    /// The filter without the search text.
+    private var scopeKey: String { "\(inbox.rawValue)|\(folder)|\(team)|\(channel)" }
+
+    /// Open, resolved and archived are separate inboxes: each starts on its whole list.
+    func show(_ next: Inbox) {
+        guard next != inbox else { return }
+        folder = .all
+        inbox = next
+    }
+
+    private func remember(_ key: String, _ page: Page) {
+        pages[key] = page
+        pageOrder.removeAll { $0 == key }
+        pageOrder.append(key)
+        while pageOrder.count > ConversationsStore.rememberedFilters { pages[pageOrder.removeFirst()] = nil }
+    }
+
+    /// What other inboxes last showed is wrong once a bulk action moved or removed their rows.
+    private func forget(_ inboxes: [Inbox]) {
+        for key in pageOrder where inboxes.contains(where: { key.hasPrefix("\($0.rawValue)|") }) { pages[key] = nil }
+        pageOrder.removeAll { pages[$0] == nil }
+    }
 
     func clearFilters() {
         search = ""
@@ -383,7 +530,7 @@ final class ConversationsStore {
 
     private func filters(limit: Int, offset: Int) -> PortalAPI.ConversationFilters {
         PortalAPI.ConversationFilters(
-            status: status, mode: folder == .ai ? .ai : nil, assignee: folder == .mine ? "me" : nil, team: team.isEmpty ? nil : team,
+            status: inbox == .resolved ? .resolved : .open, archived: inbox == .archived, mode: folder == .ai ? .ai : nil, assignee: folder == .mine ? "me" : nil, team: team.isEmpty ? nil : team,
             unread: folder == .unread, channel: channel.isEmpty ? nil : channel, search: query.isEmpty ? nil : query, limit: limit, offset: offset
         )
     }
@@ -391,16 +538,33 @@ final class ConversationsStore {
     /// Runs for as long as the screen is on with this filter key.
     func start(_ server: String, _ session: Session) async {
         pollTask?.cancel()
-        items = []
-        loaded = false
-        hasMore = false
-        error = nil
-        nextOffset = 0
         requestId += 1
-        // The last launch's first page fills the screen while this one loads.
-        if isDefaultView, let snapshot = SnapshotStore.load(server: server, token: session.token) {
-            items = snapshot.conversations
-            summary = snapshot.summary
+        let key = filterKey
+        if key != shownKey {
+            let sameScope = shownKey?.hasPrefix("\(scopeKey)|") == true
+            shownKey = key
+            error = nil
+            if let page = pages[key] {
+                // Seen before: its rows are back at once and refresh behind.
+                items = page.items
+                nextOffset = page.nextOffset
+                hasMore = page.hasMore
+                loaded = true
+            } else if sameScope, loaded {
+                // Only the search text changed: the rows stay until the answer replaces them.
+                nextOffset = 0
+                hasMore = false
+            } else {
+                items = []
+                loaded = false
+                hasMore = false
+                nextOffset = 0
+                // The last launch's first page fills the screen while this one loads.
+                if isDefaultView, let snapshot = SnapshotStore.load(server: server, token: session.token) {
+                    items = snapshot.conversations
+                    if summary == nil { summary = snapshot.summary }
+                }
+            }
         }
         // Teams and availability are not needed to draw the list, so they load beside it.
         if !contextLoaded { Task { await self.loadContext(server, session) } }
@@ -413,7 +577,7 @@ final class ConversationsStore {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(8))
                 guard !Task.isCancelled, let self else { return }
-                await self.load(server, session)
+                if self.foreground { await self.load(server, session) }
             }
         }
         await pollTask?.value
@@ -440,6 +604,7 @@ final class ConversationsStore {
         if fetching && !reset { return }
         requestId += 1
         let id = requestId
+        let key = filterKey
         fetching = true
         if append { loadingMore = true }
         defer {
@@ -465,13 +630,15 @@ final class ConversationsStore {
                     if exhausted { break }
                 }
             }
-            guard id == requestId else { return }
+            // An answer for a filter the person has since left is not shown.
+            guard id == requestId, key == filterKey else { return }
             nextOffset = offset + rows.count
             items = InboxRules.mergePages(append ? items : [], rows)
             hasMore = !exhausted
             error = nil
+            if query.isEmpty { remember(key, Page(items: items, nextOffset: nextOffset, hasMore: hasMore)) }
             // Only the unfiltered open list is a faithful picture of what needs a person.
-            if status == .open, folder == .all, query.isEmpty, team.isEmpty, channel.isEmpty {
+            if isDefaultView {
                 LocalAlerts.shared.observe(items, session: session, openConversationId: openConversation())
             }
             if let next = try? await PortalAPI.inboxSummary(server, session), id == requestId { summary = next }
@@ -483,10 +650,45 @@ final class ConversationsStore {
         } catch is CancellationError {
         } catch let failure as APIError {
             guard id == requestId else { return }
-            if failure.isUnauthorized { onExpired?() } else { error = failure.message }
+            if failure.isUnauthorized { onExpired?() } else if !failure.isGated { error = failure.message }
         } catch {
             guard id == requestId else { return }
             self.error = Strings.current.list.loadFailed
+        }
+    }
+
+    /// Every resolved conversation of the portal moves to the archive.
+    func archiveResolved(_ server: String, _ session: Session) async -> Bool {
+        await bulk(server, session, touching: [.resolved, .archived]) { _ = try await PortalAPI.archiveResolved(server, session) }
+    }
+
+    /// Every conversation the archive lists is deleted for good, the copies kept on this phone included.
+    func deleteArchived(_ server: String, _ session: Session) async -> Bool {
+        await bulk(server, session, touching: [.archived]) {
+            let ids = try await PortalAPI.archivedConversationIds(server, session)
+            guard !ids.isEmpty else { return }
+            _ = try await PortalAPI.deleteArchived(server, session, ids: ids)
+            ThreadCache.remove(ids)
+        }
+    }
+
+    private func bulk(_ server: String, _ session: Session, touching inboxes: [Inbox], _ action: () async throws -> Void) async -> Bool {
+        guard !bulkBusy else { return false }
+        bulkBusy = true
+        bulkError = nil
+        defer { bulkBusy = false }
+        do {
+            try await action()
+            forget(inboxes)
+            await load(server, session, reset: true)
+            return true
+        } catch let failure as APIError {
+            if failure.isUnauthorized { onExpired?() }
+            bulkError = failure.message
+            return false
+        } catch {
+            bulkError = Strings.current.errors.generic
+            return false
         }
     }
 

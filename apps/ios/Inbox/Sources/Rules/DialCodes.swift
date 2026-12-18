@@ -96,6 +96,14 @@ enum DialCodes {
         return groups.joined(separator: " ")
     }
 
+    /// A stored number as it is dialed from anywhere: a plus sign and digits, nothing
+    /// else, whether it was kept with spaces, dashes or without its plus. Nil when
+    /// there is no digit to copy.
+    static func international(_ phone: String?) -> String? {
+        let digits = (phone ?? "").filter { $0.isASCII && $0.isNumber }
+        return digits.isEmpty ? nil : "+\(digits)"
+    }
+
     /// Human display of a stored number: flag, dial code and grouped national part.
     static func format(_ phone: String?) -> String {
         guard let phone, !phone.isEmpty else { return "" }

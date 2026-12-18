@@ -12,11 +12,14 @@ import com.example.inbox.api.Conversation
 import com.example.inbox.api.PortalApi
 import com.example.inbox.api.Session
 import com.example.inbox.localization.Strings
+import com.example.inbox.push.LocalAlerts
 import com.example.inbox.push.NotificationRouter
 import com.example.inbox.push.PushSession
 import com.example.inbox.rules.NotificationTarget
 import com.example.inbox.storage.ConsentStore
+import com.example.inbox.storage.DeviceCache
 import com.example.inbox.storage.SessionStore
+import com.example.inbox.storage.SnapshotStore
 import com.example.inbox.storage.StoredSession
 import kotlinx.coroutines.launch
 
@@ -42,6 +45,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     var alert by mutableStateOf<AlertContent?>(null)
 
     private var authGeneration = 0
+    /** False while a launch runs on the snapshot alone, before the server has answered. */
+    private var sessionConfirmed = false
     private var signingOut = false
     private var wasBackgrounded = false
     private var pushSession: PushSession? = null
@@ -63,7 +68,22 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         val stored = SessionStore.load(context)
         if (stored == null) {
             screen = Screen.SIGN_IN
+            // With nobody signed in, nothing of an earlier account stays on the phone.
+            viewModelScope.launch { DeviceCache.close() }
             return
+        }
+        // The last launch's inbox is on screen while the server confirms the
+        // session, as long as the disclosure it carries is the one accepted.
+        var onSnapshot = false
+        val snapshot = SnapshotStore.load(stored.server, stored.token)
+        if (snapshot != null && ConsentStore.hasConsent(context, stored.server, snapshot.session)) {
+            ApiClient.setSessionAccess(snapshot.session, true)
+            server = stored.server
+            session = snapshot.session
+            privacyApproved = true
+            privacyChecking = false
+            screen = Screen.MAIN
+            onSnapshot = true
         }
         viewModelScope.launch {
             try {
@@ -77,20 +97,26 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 privacyApproved = approved
                 privacyChecking = false
                 screen = if (approved) Screen.MAIN else Screen.PRIVACY
+                sessionConfirmed = true
                 syncPush()
                 processPendingNotification()
             } catch (error: ApiException) {
                 if (generation != authGeneration) return@launch
                 if (error.isUnauthorized) {
+                    session?.let { ApiClient.setSessionAccess(it, false) }
                     SessionStore.clear(context)
+                    session = null
+                    server = ""
+                    privacyApproved = false
                     screen = Screen.SIGN_IN
-                } else {
-                    // An offline launch must not erase a valid login.
+                    DeviceCache.close()
+                } else if (!onSnapshot) {
+                    // An offline launch must not erase a valid login, nor hide an inbox already drawn.
                     screen = Screen.RECONNECT
                 }
             } catch (error: Exception) {
                 if (generation != authGeneration) return@launch
-                screen = Screen.RECONNECT
+                if (!onSnapshot) screen = Screen.RECONNECT
             }
         }
     }
@@ -98,6 +124,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun signedIn(base: String, next: Session) {
         ApiClient.setSessionAccess(next, false)
         SessionStore.store(context, StoredSession(base, next.token))
+        DeviceCache.open()
         val approved = ConsentStore.hasConsent(context, base, next)
         authGeneration += 1
         server = base
@@ -109,6 +136,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         inboxPath = emptyList()
         contactsPath = emptyList()
         screen = if (approved) Screen.MAIN else Screen.PRIVACY
+        sessionConfirmed = true
         syncPush()
     }
 
@@ -146,6 +174,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             // A new account must not register the same native token before the old registration is released.
             stopPush()
             SessionStore.clear(context)
+            DeviceCache.close()
+            LocalAlerts.reset()
             authGeneration += 1
             session = null
             privacyApproved = false
@@ -179,7 +209,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         ApiClient.setSessionAccess(current, false)
         privacyChecking = true
         authGeneration += 1
-        if (!foreground) return
+        if (!foreground) {
+            DeviceCache.flushDrafts()
+            return
+        }
         // A consented session comes straight back on screen; the server's answer
         // only matters if it withdraws it or changes the disclosure.
         val keepShowing = privacyApproved && screen == Screen.MAIN
@@ -187,6 +220,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             ApiClient.setSessionAccess(current, true)
             privacyChecking = false
         }
+        verifySession(current, keepShowing)
+    }
+
+    /**
+     * The network is back: a launch that ran on the snapshot alone now confirms
+     * its session with the server, without taking the inbox off the screen.
+     */
+    fun connectivityChanged(online: Boolean) {
+        val current = session ?: return
+        if (!online || sessionConfirmed || screen != Screen.MAIN || signingOut) return
+        authGeneration += 1
+        verifySession(current, keepShowing = true)
+    }
+
+    private fun verifySession(current: Session, keepShowing: Boolean) {
         val generation = authGeneration
         viewModelScope.launch {
             try {
@@ -198,6 +246,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 session = next
                 privacyApproved = approved
                 privacyChecking = false
+                sessionConfirmed = true
                 if (!approved) screen = Screen.PRIVACY
                 else if (screen == Screen.RECONNECT) screen = Screen.MAIN
                 syncPush()
@@ -282,6 +331,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         current.stop()
     }
 
-    /** Whether a consented session wants the notification permission asked for. */
-    val wantsNotifications: Boolean get() = session?.push?.enabled == true && privacyApproved && screen == Screen.MAIN
+    /**
+     * Whether a consented session wants the notification permission asked for.
+     * The inbox notifies of what its own polls find while it is open, so the
+     * permission is of use whatever the server can push.
+     */
+    val wantsNotifications: Boolean get() = session != null && privacyApproved && screen == Screen.MAIN
 }

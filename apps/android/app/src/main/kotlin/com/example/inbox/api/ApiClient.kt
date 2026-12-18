@@ -20,6 +20,8 @@ import kotlinx.serialization.json.jsonPrimitive
 /** A failed call: the server's message when it gave one, and the status. */
 class ApiException(message: String, val status: Int) : IOException(message) {
     val isUnauthorized: Boolean get() = status == 401
+    /** Refused by the app's own gate while the session is checked again, not by the server. */
+    val isGated: Boolean get() = status == 428
 }
 
 /**

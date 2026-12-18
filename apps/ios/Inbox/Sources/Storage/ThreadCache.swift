@@ -62,6 +62,12 @@ enum ThreadCache {
         prune()
     }
 
+    /// A deleted conversation leaves the phone as well.
+    static func remove(_ ids: [String]) {
+        for id in ids { try? FileManager.default.removeItem(at: file(id)) }
+        lock.lock(); for id in ids { stamps[id] = nil }; lock.unlock()
+    }
+
     static func clear() {
         try? FileManager.default.removeItem(at: directory)
         lock.lock(); stamps = [:]; stampsLoaded = true; lock.unlock()
