@@ -73,6 +73,7 @@ import com.example.inbox.api.Conversation
 import com.example.inbox.api.ConversationDetail
 import com.example.inbox.api.ConversationMode
 import com.example.inbox.api.ConversationStatus
+import com.example.inbox.api.ConversationSummary
 import com.example.inbox.api.Message
 import com.example.inbox.api.PortalApi
 import com.example.inbox.api.PortalMember
@@ -83,10 +84,16 @@ import com.example.inbox.localization.Strings
 import com.example.inbox.rules.Conversations
 import com.example.inbox.rules.InboxRules
 import com.example.inbox.rules.When
+import com.example.inbox.storage.ComposerDrafts
+import com.example.inbox.storage.DeviceCache
+import com.example.inbox.storage.ThreadCache
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ChatStore(conversation: Conversation) {
     var detail by mutableStateOf(ConversationDetail.opening(conversation))
@@ -114,6 +121,18 @@ class ChatStore(conversation: Conversation) {
     var cannedQuery by mutableStateOf("")
     var contextLoading by mutableStateOf(false)
     var contextError by mutableStateOf<String?>(null)
+    // The summary and its request live here and not in the sheet: writing one runs the model,
+    // so a sheet closed and opened again must find the write under way, not start another.
+    var summary by mutableStateOf<ConversationSummary?>(null)
+        private set
+    var summaryReading by mutableStateOf(false)
+        private set
+    var summaryWriting by mutableStateOf(false)
+        private set
+    var summaryError by mutableStateOf<String?>(null)
+        private set
+    /** The screen's scope, which outlives any sheet raised over the thread. */
+    var scope: CoroutineScope? = null
     var onExpired: (() -> Unit)? = null
 
     private var errorSource: String? = null
@@ -122,6 +141,8 @@ class ChatStore(conversation: Conversation) {
     private var revision = 0
     private var lastMessageId: String? = null
     private var readSignature: String? = null
+    /** What the copy on the phone holds, so a poll that brings nothing new writes nothing. */
+    private var cached: ConversationDetail? = null
     /** Set once the conversation is deleted, so no poll asks for what is gone. */
     private var removed = false
 
@@ -139,9 +160,23 @@ class ChatStore(conversation: Conversation) {
         if (lastMessageId != null && nextId != lastMessageId && !nearBottom) hasNewMessages = true
         lastMessageId = nextId
         detail = next
+        if (next != cached) {
+            cached = next
+            DeviceCache.write { ThreadCache.save(next) }
+        }
     }
 
     suspend fun start(server: String, session: Session) {
+        // The cached copy opens the thread at once; the server's answer replaces it.
+        if (!loaded) {
+            val copy = withContext(Dispatchers.IO) { ThreadCache.load(detail.id) }
+            if (copy != null && !loaded) {
+                cached = copy
+                detail = copy
+                lastMessageId = copy.messages.lastOrNull()?.id
+                loaded = true
+            }
+        }
         load(server, session)
         while (true) {
             delay(5_000)
@@ -195,6 +230,7 @@ class ChatStore(conversation: Conversation) {
         }
     }
 
+    /** Final: the conversation, the copy kept on this phone and what was typed for it all go. */
     suspend fun delete(server: String, session: Session): Boolean {
         if (mutating) return false
         mutating = true
@@ -202,8 +238,11 @@ class ChatStore(conversation: Conversation) {
         busy = true
         error = null
         return try {
-            PortalApi.deleteConversation(server, session, detail.id)
+            val id = detail.id
+            PortalApi.deleteConversation(server, session, id)
             removed = true
+            DeviceCache.write { ThreadCache.remove(listOf(id)) }
+            ComposerDrafts.removeConversations(listOf(id))
             true
         } catch (error: CancellationException) {
             throw error
@@ -258,6 +297,50 @@ class ChatStore(conversation: Conversation) {
         }
     }
 
+    /** Opening the summary reads the stored one, which is free, and writes one only when nothing is stored yet. */
+    fun openSummary(server: String, session: Session, language: String) {
+        val scope = scope ?: return
+        if (summaryReading || summaryWriting) return
+        summaryReading = true
+        summaryError = null
+        scope.launch {
+            try {
+                val stored = PortalApi.conversationSummary(server, session, detail.id)
+                summary = stored
+                summaryReading = false
+                if (stored.summary.isNullOrEmpty()) writeSummary(server, session, language)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                summaryError = contextFailure(error, ChatStrings.current.summaryFailed)
+            } finally {
+                summaryReading = false
+            }
+        }
+    }
+
+    /** Asked for by the person: the summary is written again over the one new messages have overtaken. */
+    fun updateSummary(server: String, session: Session, language: String) {
+        val scope = scope ?: return
+        if (summaryReading || summaryWriting) return
+        scope.launch { writeSummary(server, session, language) }
+    }
+
+    private suspend fun writeSummary(server: String, session: Session, language: String) {
+        if (summaryWriting) return
+        summaryWriting = true
+        summaryError = null
+        try {
+            summary = PortalApi.summarize(server, session, detail.id, language)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            summaryError = contextFailure(error, ChatStrings.current.summaryFailed)
+        } finally {
+            summaryWriting = false
+        }
+    }
+
     suspend fun loadCanned(server: String, session: Session) {
         cannedQuery = ""
         contextLoading = true
@@ -283,7 +366,7 @@ class ChatStore(conversation: Conversation) {
             val email = contactEmail.trim()
             adopt(PortalApi.updateContact(server, session, current.id, ContactUpdate(
                 name = contactName.trim(), email = email.ifEmpty { null }, clearEmail = email.isEmpty(), notes = contactNotes,
-                attributes = ContactField.payload(fields, contactAttributes),
+                attributes = ContactField.payload(fields, contactAttributes, current.attributes ?: emptyMap()),
             )))
             true
         } catch (error: CancellationException) {
@@ -309,8 +392,11 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
     val server = model.server
     val scope = rememberCoroutineScope()
     val store = remember(conversation.id) { ChatStore(conversation) }
+    store.scope = scope
     var now by remember { mutableStateOf(Instant.now()) }
-    var draft by remember(conversation.id) { mutableStateOf("") }
+    val draftKey = ComposerDrafts.key(server, session, conversation.id)
+    var draft by remember(draftKey) { mutableStateOf(ComposerDrafts.get(draftKey)?.text ?: "") }
+    var staged by remember(draftKey) { mutableStateOf(ComposerDrafts.get(draftKey)?.file) }
     var confirmResolve by remember { mutableStateOf(false) }
     var sheet by remember(conversation.id) { mutableStateOf<ThreadSheet?>(null) }
     var messageAction by remember(conversation.id) { mutableStateOf<Message?>(null) }
@@ -329,10 +415,17 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
     val social = InboxRules.isSocialChannel(detail.channel)
     val templatesAllowed = detail.channel == "whatsapp_cloud" && capabilities.templates != false && detail.mode == ConversationMode.HUMAN && !resolved
     fun openDetails() { sheet = ThreadSheet.DETAILS; scope.launch { store.loadContext(server, session) } }
+    // What is typed is kept as it changes, so it is there when the thread is opened again.
+    fun keepDraft(text: String) { draft = text; ComposerDrafts.set(draftKey, text, staged) }
 
     BackHandler { model.back() }
     LaunchedEffect(conversation.id) { store.onExpired = { model.expireSession() }; store.start(server, session) }
     LaunchedEffect(foreground) { store.foreground = foreground; if (foreground) { now = Instant.now(); store.load(server, session) } }
+    OnReconnect { store.load(server, session, manual = true) }
+    // A resolved case is read-only and the contact's next message opens another, so what was typed for it has nowhere to go.
+    LaunchedEffect(resolved, store.loaded) {
+        if (store.loaded && resolved && ComposerDrafts.get(draftKey) != null) { staged = null; keepDraft("") }
+    }
     LaunchedEffect(Unit) { while (true) { delay(5_000); now = Instant.now() } }
     // Whether the latest message is on screen, read from the list itself: a
     // person reading further up is not pulled down when a new one arrives.
@@ -391,14 +484,16 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
                 detail.teamName?.let { Text(it, color = palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(start = 9.dp)) }
                 Spacer(Modifier.weight(1f))
                 if (!resolved) {
-                    val label = if (detail.mode == ConversationMode.AI) s.chat.takeOver else s.chat.handBack
-                    Text(
-                        label, color = accent.color, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent.tint()).clickable(enabled = store.loaded && !store.busy) {
-                            scope.launch { store.mutate { PortalApi.setMode(server, session, detail.id, if (detail.mode == ConversationMode.AI) ConversationMode.HUMAN else ConversationMode.AI) } }
-                        }.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
+                    // Taking over lives in the footer while the assistant replies; the header only offers the way back.
+                    if (detail.mode == ConversationMode.HUMAN) {
+                        Text(
+                            s.chat.handBack, color = accent.color, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent.tint()).clickable(enabled = store.loaded && !store.busy) {
+                                scope.launch { store.mutate { PortalApi.setMode(server, session, detail.id, ConversationMode.AI) } }
+                            }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Text(
                         c.resolve, color = palette.muted, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
                         modifier = Modifier.clickable(enabled = store.loaded && !store.busy) { confirmResolve = true }.padding(6.dp),
@@ -481,7 +576,19 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
             when {
                 resolved -> Text(if (archived) s.archive.locked else c.resolvedHint, color = palette.muted, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 // Nothing typed here reaches a call, so no composer is offered for one.
-                InboxRules.isCall(detail.channel) -> Text(c.callNoReply, color = palette.muted, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                InboxRules.isCall(detail.channel) -> Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(c.callNoReply, color = palette.muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    // Taking over still matters on a call: it keeps the case open after the hang-up.
+                    if (detail.mode == ConversationMode.AI) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            s.chat.takeOver, color = accent.onColor, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent.color).clickable(enabled = store.loaded && !store.busy) {
+                                scope.launch { store.mutate { PortalApi.setMode(server, session, detail.id, ConversationMode.HUMAN) } }
+                            }.padding(horizontal = 14.dp, vertical = 9.dp),
+                        )
+                    }
+                }
                 detail.mode == ConversationMode.AI -> Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.AutoAwesome, null, tint = palette.muted, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
@@ -495,7 +602,7 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
                 }
                 windowClosed -> Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(if (social) c.socialBlocked else c.windowClosed, color = palette.ink, fontWeight = FontWeight.SemiBold)
-                    Text(if (InboxRules.needsReconnect(detail)) c.channelAttention else if (social) c.socialWindowHint else c.windowHint, color = palette.muted, fontSize = 13.sp)
+                    Text(if (social) c.socialHint(InboxRules.socialBlock(detail.replyBlockReason)) else c.windowHint, color = palette.muted, fontSize = 13.sp)
                     // A template is the one message WhatsApp Business lets through once the window has closed.
                     if (templatesAllowed) Row(
                         Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(10.dp)).background(accent.color).clickable(enabled = store.loaded && !store.busy) { templateOpen = true }.padding(vertical = 11.dp),
@@ -508,24 +615,25 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
                 }
                 else -> ComposerView(
                     channel = detail.channel, capabilities = capabilities, textAllowed = replyAllowed, busy = store.busy,
-                    draft = draft, onDraft = { draft = it },
+                    draft = draft, onDraft = { keepDraft(it) },
+                    stagedFile = staged, onStagedFile = { staged = it; ComposerDrafts.set(draftKey, draft, it) },
                     onSavedReplies = { sheet = ThreadSheet.CANNED; scope.launch { store.loadCanned(server, session) } },
                     // A file goes out without a quote, so the bar comes down as soon as one is staged.
                     onAttachmentSelected = { store.quote = null },
                     onSendText = { text ->
-                        draft = ""
+                        keepDraft("")
                         val quoted = store.quote?.takeIf { InboxRules.canQuote(detail, it) }?.id
                         scope.launch {
                             store.nearBottom = true
-                            if (store.mutate { PortalApi.reply(server, session, detail.id, text, quoted) }) store.quote = null else draft = text
+                            if (store.mutate { PortalApi.reply(server, session, detail.id, text, quoted) }) store.quote = null else keepDraft(text)
                         }
                     },
                     onSendFile = { file, caption ->
-                        draft = ""
+                        keepDraft("")
                         scope.launch {
                             store.nearBottom = true
                             val sent = store.mutate { PortalApi.replyWithFile(server, session, detail.id, file, caption) }
-                            if (sent) { file.file.delete(); store.quote = null } else draft = caption
+                            if (sent) { file.file.delete(); store.quote = null } else keepDraft(caption)
                         }
                     },
                 )
@@ -544,7 +652,7 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
     sheet?.let { which ->
         ThreadSheetView(
             which, store, server, session, who, templatesAllowed, canBlock = detail.contactId != null && !archived && session.has("contacts.manage"),
-            onSheet = { sheet = it }, onInsertReply = { draft = it; sheet = null },
+            onSheet = { sheet = it }, onInsertReply = { keepDraft(it); sheet = null },
             onTemplate = { sheet = null; templateOpen = true }, onBlock = { sheet = null; blocking = true },
             onOpen = { model.openConversation(it) },
         )
@@ -602,8 +710,10 @@ private fun CallCard(call: PhoneCall) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Default.PhoneInTalk, null, tint = accent.color, modifier = Modifier.size(16.dp))
             Text(c.callTitle, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            // The cost is only known once the call has ended.
+            val facts = listOfNotNull("${c.callDuration}: ${Conversations.callDuration(call.durationSeconds)}", call.costUsd?.let { "${c.callCost}: ${Conversations.callCost(it)}" })
             Text(
-                if (call.endedAt.isNullOrEmpty()) c.callInProgress else "${c.callDuration}: ${Conversations.callDuration(call.durationSeconds)}",
+                if (call.endedAt.isNullOrEmpty()) c.callInProgress else facts.joinToString(" · "),
                 color = if (call.endedAt.isNullOrEmpty()) accent.color else palette.muted, fontSize = 12.sp,
             )
         }

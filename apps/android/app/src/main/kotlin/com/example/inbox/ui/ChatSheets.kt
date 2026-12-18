@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,14 +26,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import com.example.inbox.api.ApiException
-import com.example.inbox.api.ConversationSummary
 import com.example.inbox.localization.AppLocale
-import kotlinx.coroutines.CancellationException
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.filled.Campaign
@@ -120,10 +115,15 @@ fun ThreadSheetView(
                 SheetRow(Icons.Default.Summarize, c.summarize) { onSheet(ThreadSheet.SUMMARY) }
                 if (templatesAllowed) SheetRow(Icons.Default.Description, c.sendTemplate, enabled = !store.busy, onClick = onTemplate)
                 val contact = store.contact
-                // Blocking is offered on the contact the server returned, so one already blocked never shows it.
-                if (canBlock && contact?.isBlocked == false) SheetRow(Icons.Default.Block, c.blockContact, danger = true, enabled = !store.busy, onClick = onBlock)
                 if (contact != null) LinkedContact(contact, store, server, session, who, onOpen = { onSheet(null); onOpen(it) })
                 else store.contactPhone(detail)?.let { PhoneLine(it, Modifier.padding(vertical = 8.dp)) }
+                // Shutting someone out closes the sheet, below everything else in it. It is offered on the
+                // contact the server returned, so one already blocked never shows it.
+                if (canBlock && contact?.isBlocked == false) {
+                    Spacer(Modifier.height(14.dp))
+                    Line()
+                    SheetRow(Icons.Default.Block, c.blockContact, danger = true, enabled = !store.busy, onClick = onBlock)
+                }
             }
             ThreadSheet.ASSIGNEE -> store.members.forEach { member ->
                 val name = member.name.ifEmpty { member.email } + if (member.id == session.userId) " (${c.me})" else ""
@@ -168,7 +168,7 @@ fun ThreadSheetView(
                 }
                 if (!store.contextLoading && store.canned.isEmpty() && store.contextError == null) Text(c.noCanned, color = palette.muted, modifier = Modifier.padding(12.dp))
             }
-            ThreadSheet.SUMMARY -> SummaryContent(detail.id, server, session) { store.onExpired?.invoke() }
+            ThreadSheet.SUMMARY -> SummaryContent(store, server, session)
         }
         if (usesContext) store.contextError?.let { ErrorNotice(it, c.retry) { reload() } }
         if (!store.busy && (which == ThreadSheet.TEAM || which == ThreadSheet.ASSIGNEE)) store.error?.let { Text(it, color = palette.danger, modifier = Modifier.padding(10.dp)) }
@@ -184,59 +184,23 @@ fun ThreadSheetView(
  * overtaken. A stored summary is shown as it is, never rewritten on its own.
  */
 @Composable
-private fun ColumnScope.SummaryContent(conversationId: String, server: String, session: Session, onExpired: () -> Unit) {
+private fun ColumnScope.SummaryContent(store: ChatStore, server: String, session: Session) {
     val c = ChatStrings.current
     val accent = LocalAccent.current
     val palette = accent.palette
-    val scope = rememberCoroutineScope()
-    var data by remember { mutableStateOf<ConversationSummary?>(null) }
-    var reading by remember { mutableStateOf(true) }
-    var writing by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    fun report(failure: Exception) {
-        if (failure is ApiException && failure.isUnauthorized) onExpired()
-        error = (failure as? ApiException)?.message ?: c.summaryFailed
-    }
-    suspend fun write() {
-        if (writing) return
-        writing = true
-        error = null
-        try {
-            data = PortalApi.summarize(server, session, conversationId, AppLocale.languageCode)
-        } catch (failure: CancellationException) {
-            throw failure
-        } catch (failure: Exception) {
-            report(failure)
-        } finally {
-            writing = false
-        }
-    }
-    suspend fun read() {
-        reading = true
-        error = null
-        try {
-            val stored = PortalApi.conversationSummary(server, session, conversationId)
-            data = stored
-            reading = false
-            // Nothing stored yet: opening this was the request to write one.
-            if (stored.summary.isNullOrEmpty()) write()
-        } catch (failure: CancellationException) {
-            throw failure
-        } catch (failure: Exception) {
-            report(failure)
-        } finally {
-            reading = false
-        }
-    }
-    LaunchedEffect(conversationId) { read() }
+    val data = store.summary
+    val reading = store.summaryReading
+    val writing = store.summaryWriting
+    val error = store.summaryError
+    // Nothing stored yet: opening this is the request to write one. The store does it, so it survives the sheet.
+    LaunchedEffect(Unit) { store.openSummary(server, session, AppLocale.languageCode) }
 
     val lines = InboxRules.summaryLines(data?.summary)
     if (reading || writing) Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
         CircularProgressIndicator(color = accent.color, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
         if (writing) Text(c.summaryWriting, color = palette.muted)
     }
-    error?.let { ErrorNotice(it, c.retry) { scope.launch { if (data == null) read() else write() } } }
+    error?.let { ErrorNotice(it, c.retry) { if (data == null) store.openSummary(server, session, AppLocale.languageCode) else store.updateSummary(server, session, AppLocale.languageCode) } }
     if (!writing && lines.isNotEmpty()) {
         val current = data
         current?.summaryAt?.let { at ->
@@ -255,7 +219,7 @@ private fun ColumnScope.SummaryContent(conversationId: String, server: String, s
         }
         if (current?.stale == true) {
             Text(c.summaryStale, color = palette.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
-            SheetRow(Icons.Default.Refresh, c.summaryUpdate) { scope.launch { write() } }
+            SheetRow(Icons.Default.Refresh, c.summaryUpdate) { store.updateSummary(server, session, AppLocale.languageCode) }
         }
         Text(c.summaryPrivate, color = palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
     }

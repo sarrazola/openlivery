@@ -132,11 +132,15 @@ fun TemplateEditor(model: AppModel, onDone: (saved: Boolean) -> Unit) {
             if (cursor.moveToFirst()) cursor.getString(0)?.let { picked = it }
         }
         val target = AttachmentCache.stagingFile(picked.replace("/", "_"))
+        val kind = headerFormat
         scope.launch {
             uploading = true; error = null
             try {
                 resolver.openInputStream(uri)?.use { input -> target.outputStream().use { input.copyTo(it) } } ?: throw IllegalStateException()
-                sampleHandle = PortalApi.uploadTemplateSample(server, session, OutgoingFile(target, picked, mime))
+                val handle = PortalApi.uploadTemplateSample(server, session, OutgoingFile(target, picked, mime))
+                // A sample belongs to the kind of header it was picked for, and that may no longer be the one chosen.
+                if (kind != headerFormat) { target.delete(); return@launch }
+                sampleHandle = handle
                 sampleName = picked
                 sampleImage = target.takeIf { mime.startsWith("image/") }
             } catch (failure: CancellationException) {
@@ -185,7 +189,8 @@ fun TemplateEditor(model: AppModel, onDone: (saved: Boolean) -> Unit) {
             FieldLabel(s.header)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Templates.headerFormats.forEach { format ->
-                    Pill(headerLabel(format), selected = headerFormat == format) {
+                    // The kind stays put while its sample is on its way up.
+                    Pill(headerLabel(format), selected = headerFormat == format, enabled = !uploading) {
                         // A sample belongs to the kind of file it was picked for.
                         if (format != headerFormat) { sampleHandle = null; sampleName = null; sampleImage = null }
                         headerFormat = format

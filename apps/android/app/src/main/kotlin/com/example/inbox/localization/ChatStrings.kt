@@ -1,6 +1,7 @@
 package com.example.inbox.localization
 
 import com.example.inbox.api.Message
+import com.example.inbox.rules.InboxRules
 
 /** Typed conversation copy, selected using the device language. */
 class ChatStrings(
@@ -8,6 +9,7 @@ class ChatStrings(
     val open: String, val resolved: String, val resolve: String, val resolveTitle: String, val resolveHint: String, val resolvedHint: String,
     val resolveConfirm: String, val assignee: String, val unassigned: String, val team: String, val noTeam: String, val me: String,
     val agent: String, val visitor: String, val windowClosed: String, val windowHint: String, val socialBlocked: String, val socialWindowHint: String,
+    val socialDisconnected: String, val socialAuthorization: String, val socialControl: String,
     val socialHumanOnly: String, val socialHumanHint: String, val unsupportedAttachment: String, val actions: String,
     val quote: String, val quoting: String, val cancelQuote: String, val unavailableQuote: String, val react: String, val removeReaction: String,
     val sent: String, val delivered: String, val read: String, val pending: String, val unknown: String, val failed: String, val someone: String,
@@ -22,11 +24,19 @@ class ChatStrings(
     val buttonCode: String, val buttonLink: String,
     val summarize: String, val summaryTitle: String, val summaryWriting: String, val summaryMeta: String, val summaryStale: String,
     val summaryUpdate: String, val summaryPrivate: String, val summaryFailed: String,
-    val channelAttention: String, val callNoReply: String, val callTitle: String, val callCaller: String, val callDuration: String,
+    val callNoReply: String, val callTitle: String, val callCaller: String, val callDuration: String, val callCost: String,
     val callInProgress: String, val callSummary: String, val phonePaused: String, val keepHuman: String, val fromAd: String, val fromPost: String,
     val copyOfferCode: String,
     val events: Map<String, String>,
 ) {
+    /** What the person can do about a social channel that cannot be replied to. */
+    fun socialHint(block: InboxRules.SocialBlock): String = when (block) {
+        InboxRules.SocialBlock.DISCONNECTED -> socialDisconnected
+        InboxRules.SocialBlock.AUTHORIZATION -> socialAuthorization
+        InboxRules.SocialBlock.CONTROL -> socialControl
+        InboxRules.SocialBlock.WINDOW -> socialWindowHint
+    }
+
     fun delivery(label: String): String = when (label) {
         "sent" -> sent; "delivered" -> delivered; "read" -> read; "pending" -> pending; "failed" -> failed; else -> unknown
     }
@@ -55,6 +65,9 @@ class ChatStrings(
             agent = "Assistant", visitor = "Contact", windowClosed = "WhatsApp reply window closed",
             windowHint = "Send an approved template to reach this contact. Free-form replies are available for 24 hours after they write.",
             socialBlocked = "Replies unavailable", socialWindowHint = "Wait for a new message from this contact. Templates cannot reopen this channel's reply window.",
+            socialDisconnected = "Reconnect this account from the channel settings on the web.",
+            socialAuthorization = "Authorize this account again from the channel settings on the web.",
+            socialControl = "Another application controls this conversation. Take control there before replying.",
             socialHumanOnly = "Human replies only", socialHumanHint = "The approved human support window is active. Automated replies are unavailable after 24 hours.",
             unsupportedAttachment = "This channel does not support this attachment. Instagram documents must be PDF files.", actions = "Message actions",
             quote = "Reply to message", quoting = "Replying to", cancelQuote = "Cancel quoted reply", unavailableQuote = "Earlier message", react = "React", removeReaction = "Remove reaction",
@@ -88,9 +101,8 @@ class ChatStrings(
                 "answered_from_phone" to "{actor} replied from the phone; the AI is temporarily paused",
                 "resumed_after_phone" to "The phone pause ended; the AI can reply again",
             ),
-            channelAttention = "The channel connection needs attention. Ask an administrator to reconnect it.",
             callNoReply = "This is a phone call. Messages cannot be sent to it from here.", callTitle = "Phone call", callCaller = "Caller",
-            callDuration = "Duration", callInProgress = "Call in progress", callSummary = "Summary",
+            callDuration = "Duration", callCost = "Cost", callInProgress = "Call in progress", callSummary = "Summary",
             phonePaused = "Paused after a phone reply until {time}", keepHuman = "Keep under human control",
             fromAd = "From an ad", fromPost = "From a post", copyOfferCode = "Copy offer code",
         )
@@ -104,6 +116,9 @@ class ChatStrings(
             agent = "Asistente", visitor = "Contacto", windowClosed = "La ventana de WhatsApp está cerrada",
             windowHint = "Envía una plantilla aprobada para contactar a esta persona. Puedes responder libremente durante 24 horas después de que te escriba.",
             socialBlocked = "No se puede responder", socialWindowHint = "Espera un mensaje nuevo de este contacto. Las plantillas no pueden reabrir la ventana de respuesta de este canal.",
+            socialDisconnected = "Reconecta esta cuenta desde la configuración del canal en la web.",
+            socialAuthorization = "Autoriza esta cuenta otra vez desde la configuración del canal en la web.",
+            socialControl = "Otra aplicación controla esta conversación. Recupera el control allí antes de responder.",
             socialHumanOnly = "Solo respuestas humanas", socialHumanHint = "La ventana aprobada de atención humana está activa. Las respuestas automáticas no están disponibles después de 24 horas.",
             unsupportedAttachment = "Este canal no admite este adjunto. Los documentos de Instagram deben ser PDF.", actions = "Acciones del mensaje",
             quote = "Responder al mensaje", quoting = "Respondiendo a", cancelQuote = "Cancelar respuesta citada", unavailableQuote = "Mensaje anterior", react = "Reaccionar", removeReaction = "Quitar reacción",
@@ -137,9 +152,8 @@ class ChatStrings(
                 "answered_from_phone" to "{actor} respondió desde el teléfono; la IA está pausada temporalmente",
                 "resumed_after_phone" to "Terminó la pausa del teléfono; la IA puede responder de nuevo",
             ),
-            channelAttention = "Hay que volver a conectar el canal. Pide a un administrador que lo haga.",
             callNoReply = "Esta es una llamada. No se le pueden enviar mensajes desde aquí.", callTitle = "Llamada", callCaller = "Llamó",
-            callDuration = "Duración", callInProgress = "Llamada en curso", callSummary = "Resumen",
+            callDuration = "Duración", callCost = "Costo", callInProgress = "Llamada en curso", callSummary = "Resumen",
             phonePaused = "Pausa por respuesta desde el teléfono hasta {time}", keepHuman = "Mantener el control humano",
             fromAd = "Desde un anuncio", fromPost = "Desde una publicación", copyOfferCode = "Copiar código de oferta",
         )

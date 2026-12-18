@@ -105,9 +105,12 @@ object PortalApi {
     suspend fun archiveResolved(server: String, session: Session): BulkResult =
         ApiClient.request(server, portal(session, "/conversations/archive-resolved"), BulkResult.serializer(), "POST", token = session.token)
 
-    /** Deletes the given archived conversations, or all of them without a selection. */
-    suspend fun deleteArchived(server: String, session: Session, ids: List<String>? = null): BulkResult =
-        ApiClient.request(server, portal(session, "/conversations/delete-archived"), BulkResult.serializer(), "POST", ids?.let { ApiClient.encode(SelectionBody(it)) }, session.token)
+    /**
+     * Deletes the given archived conversations. The ids always travel: without
+     * them the route deletes every archived row, the ones no list shows included.
+     */
+    suspend fun deleteArchived(server: String, session: Session, ids: List<String>): BulkResult =
+        ApiClient.request(server, portal(session, "/conversations/delete-archived"), BulkResult.serializer(), "POST", ApiClient.encode(SelectionBody(ids)), session.token)
 
     /** The stored summary; reading never writes one. */
     suspend fun conversationSummary(server: String, session: Session, id: String): ConversationSummary =

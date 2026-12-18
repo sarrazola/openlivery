@@ -30,8 +30,9 @@ at `10.0.2.2`, which the app accepts over plain HTTP like any local address.
 | `brand/res` | Launcher icon, sign-in logo and icon background, beside the brand file |
 | `app/build.gradle.kts` | Reads the brand file into the application id, version and `BuildConfig` |
 | `app/src/main/kotlin/.../api` | Models and the portal client; one function per route |
-| `app/src/main/kotlin/.../storage` | Encrypted session and privacy consent |
-| `app/src/main/kotlin/.../rules` | Reply windows, channel capabilities, names, dates |
+| `app/src/main/kotlin/.../storage` | Encrypted session, privacy consent, and what is kept on the phone: launch snapshot, cached threads, drafts |
+| `app/src/main/kotlin/.../rules` | Reply windows, channel capabilities, names, dates, connectivity, what makes the inbox ring |
+| `app/src/main/kotlin/.../push` | Registration for notifications, and the ones the inbox raises itself while it is open |
 | `app/src/main/kotlin/.../localization` | English and Spanish copy, chosen by the phone's language |
 | `app/src/main/kotlin/.../ui` | Sign-in, privacy, inbox, thread, contacts, settings |
 | `app/src/test` | Unit tests for the rules that do not need a server |
@@ -47,6 +48,28 @@ at `10.0.2.2`, which the app accepts over plain HTTP like any local address.
   new destination or version asks again.
 - Returning from the background re-checks the session with the server while a
   consented session stays on screen.
+- The first page of the open inbox (40 rows), the session's identity and the
+  threads opened most recently (30 at most, each cut to its latest 60 messages,
+  text only) are kept on disk under the app's no-backup directory: device-only,
+  left out of cloud backup and device transfer, and without the credential. A
+  launch draws the last inbox at once, a thread opens from its cached copy,
+  both read offline, and everything refreshes the moment the network is back.
+  The inbox fetches its ten newest open threads ahead. Attachments stay in
+  their own cache and download when tapped. Screens with nothing yet draw
+  placeholders in the shape of their rows. Sign-out, a rejected session and a
+  new sign-in remove the files, and deleting a conversation or a contact
+  removes its threads.
+- What is typed in a thread and not sent is kept per conversation (50 at most)
+  and comes back when the thread is opened again, also after a restart; a
+  staged file is only remembered while the app runs. A draft goes when it is
+  sent, when its conversation is resolved or deleted, and on sign-out.
+  Sending needs the network: offline, a reply fails with its error and the
+  text stays in the field.
+- While the app is open the inbox keeps polling behind a thread or another
+  tab. A new customer message in a human-handled case, or a case just assigned
+  to the person, raises a notification on the same channel pushes use, and
+  tapping it opens the thread. The notification permission is asked once the
+  inbox is up, whether or not the server can push.
 - A phone call opens as a thread with its call card and transcript, and no
   composer: nothing typed in the app can reach a call. The inbox channel filter
   leaves calls out because the list route does not take that channel.

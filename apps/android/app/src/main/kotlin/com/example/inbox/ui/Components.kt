@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.inbox.rules.Connectivity
 import com.example.inbox.rules.Conversations
 import com.example.inbox.rules.InboxRules
 
@@ -168,12 +169,12 @@ fun DangerButton(label: String, enabled: Boolean = true, busy: Boolean = false, 
 }
 
 @Composable
-fun Pill(label: String, count: String? = null, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun Pill(label: String, count: String? = null, selected: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     val accent = LocalAccent.current
     val palette = accent.palette
     Row(
-        modifier = modifier.clip(RoundedCornerShape(50)).background(if (selected) accent.tint(0.16f) else palette.canvas)
-            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
+        modifier = modifier.alpha(if (enabled) 1f else 0.5f).clip(RoundedCornerShape(50)).background(if (selected) accent.tint(0.16f) else palette.canvas)
+            .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = if (selected) accent.color else palette.muted, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -194,6 +195,19 @@ fun ErrorNotice(message: String, retryLabel: String, onRetry: () -> Unit) {
     ) {
         Text(message, color = palette.danger, modifier = Modifier.weight(1f), fontSize = 14.sp)
         Text(retryLabel, color = palette.danger, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+    }
+}
+
+/** Runs each time the network comes back, which is what turns a cached screen into a current one. */
+@Composable
+fun OnReconnect(action: suspend () -> Unit) {
+    val online = Connectivity.online
+    val current by rememberUpdatedState(action)
+    var wasOnline by remember { mutableStateOf(online) }
+    LaunchedEffect(online) {
+        val returned = online && !wasOnline
+        wasOnline = online
+        if (returned) current()
     }
 }
 

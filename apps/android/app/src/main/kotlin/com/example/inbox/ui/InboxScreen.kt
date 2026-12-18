@@ -75,12 +75,20 @@ import com.example.inbox.api.Session
 import com.example.inbox.api.Team
 import com.example.inbox.localization.Strings
 import com.example.inbox.localization.WorkspaceStrings
+import com.example.inbox.push.LocalAlerts
 import com.example.inbox.rules.Conversations
 import com.example.inbox.rules.InboxRules
 import com.example.inbox.rules.When
+import com.example.inbox.storage.ComposerDrafts
+import com.example.inbox.storage.DeviceCache
+import com.example.inbox.storage.SnapshotStore
+import com.example.inbox.storage.ThreadCache
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Loads, filters, pages and polls the list. */
 class ConversationsStore {
@@ -105,7 +113,12 @@ class ConversationsStore {
     var error by mutableStateOf<String?>(null)
     var bulkBusy by mutableStateOf(false)
     var bulkError by mutableStateOf<String?>(null)
+    /** What deleting the whole archive would remove, counted when the person asks for it. */
+    var deletable by mutableStateOf<List<String>>(emptyList())
+        private set
     var onExpired: (() -> Unit)? = null
+    /** The thread on screen, which never rings for its own messages. */
+    var openConversation: () -> String? = { null }
     /** False while the app is in the background: the poll waits instead of asking. */
     var foreground = true
     /** The list's scroll position, kept while the same filter is on screen. */
@@ -119,11 +132,15 @@ class ConversationsStore {
     private var requestId = 0
     private var fetching = false
     private var contextLoaded = false
+    private var prefetching = false
+    private var scope: CoroutineScope? = null
     private var shownKey: String? = null
     private val pages = LinkedHashMap<String, Page>()
 
     val query: String get() = search.trim()
     val filterActive: Boolean get() = team.isNotEmpty() || channel.isNotEmpty()
+    /** The unfiltered open list: the one view the launch snapshot keeps. */
+    private val isDefaultView: Boolean get() = inbox == Inbox.OPEN && folder == Folder.ALL && query.isEmpty() && !filterActive
     /** Changing any of these shows another list. */
     val filterKey: String get() = "$scopeKey|$query"
     /** The filter without the search text. */
@@ -132,6 +149,8 @@ class ConversationsStore {
     /** Open, resolved and archived are separate inboxes: each starts on its whole list. */
     fun show(next: Inbox) {
         if (next == inbox) return
+        // A failure belongs to the list it happened on.
+        bulkError = null
         folder = Folder.ALL
         inbox = next
     }
@@ -157,7 +176,8 @@ class ConversationsStore {
     )
 
     /** Runs for as long as the screen is on with this filter key. */
-    suspend fun start(server: String, session: Session, scope: kotlinx.coroutines.CoroutineScope) {
+    suspend fun start(server: String, session: Session, scope: CoroutineScope) {
+        this.scope = scope
         requestId += 1
         val key = filterKey
         if (key != shownKey) {
@@ -174,6 +194,11 @@ class ConversationsStore {
                 nextOffset = 0; hasMore = false
             } else {
                 items = emptyList(); loaded = false; hasMore = false; nextOffset = 0
+                // The last launch's first page fills the screen while this one loads.
+                if (isDefaultView) SnapshotStore.load(server, session.token)?.let { snapshot ->
+                    items = snapshot.conversations
+                    if (summary == null) summary = snapshot.summary
+                }
             }
         }
         // Teams and availability are not needed to draw the list, so they load beside it.
@@ -227,7 +252,15 @@ class ConversationsStore {
             hasMore = !exhausted
             error = null
             if (query.isEmpty()) remember(key, Page(items, nextOffset, hasMore))
+            // Only the unfiltered open list is a faithful picture of what needs a person.
+            if (isDefaultView) LocalAlerts.observe(items, session, openConversation())
             runCatching { PortalApi.inboxSummary(server, session) }.getOrNull()?.let { if (id == requestId) summary = it }
+            if (isDefaultView && !append && id == requestId) {
+                val rows = items
+                val counts = summary
+                DeviceCache.write { SnapshotStore.save(server, session, rows, counts) }
+                scope?.launch { prefetchThreads(server, session) }
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (failure: ApiException) {
@@ -264,8 +297,74 @@ class ConversationsStore {
     suspend fun archiveResolved(server: String, session: Session): Boolean =
         bulk(server, session, listOf(Inbox.RESOLVED, Inbox.ARCHIVED)) { PortalApi.archiveResolved(server, session) }
 
-    suspend fun deleteArchived(server: String, session: Session): Boolean =
-        bulk(server, session, listOf(Inbox.ARCHIVED)) { PortalApi.deleteArchived(server, session) }
+    /**
+     * Reads every archived conversation the person can see, whatever the list
+     * is narrowed to, so the confirmation counts exactly what will go. A
+     * failure leaves nothing collected and nothing to delete.
+     */
+    suspend fun collectArchived(server: String, session: Session): Boolean {
+        if (bulkBusy) return false
+        bulkBusy = true
+        bulkError = null
+        deletable = emptyList()
+        return try {
+            val ids = LinkedHashSet<String>()
+            var offset = 0
+            while (true) {
+                val rows = PortalApi.listConversations(server, session, PortalApi.ConversationFilters(archived = true, limit = COLLECT_PAGE, offset = offset))
+                rows.forEach { ids.add(it.id) }
+                offset += rows.size
+                if (rows.size < COLLECT_PAGE) break
+            }
+            deletable = ids.toList()
+            true
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (failure: Exception) {
+            if (failure is ApiException && failure.isUnauthorized) onExpired?.invoke()
+            bulkError = (failure as? ApiException)?.message ?: Strings.current.errors.generic
+            false
+        } finally {
+            bulkBusy = false
+        }
+    }
+
+    /** The collected archive is deleted for good, the copies kept on this phone included. */
+    suspend fun deleteArchived(server: String, session: Session): Boolean {
+        val ids = deletable
+        if (ids.isEmpty()) return true
+        return bulk(server, session, listOf(Inbox.ARCHIVED)) {
+            PortalApi.deleteArchived(server, session, ids)
+            deletable = emptyList()
+            DeviceCache.write { ThreadCache.remove(ids) }
+            ComposerDrafts.removeConversations(ids)
+        }
+    }
+
+    /**
+     * Fetch the newest open threads that moved since they were cached, so they
+     * open at once and read offline even before anyone taps them.
+     */
+    private suspend fun prefetchThreads(server: String, session: Session) {
+        if (prefetching) return
+        prefetching = true
+        try {
+            val newest = items.take(ThreadCache.PREFETCH_LIMIT)
+            val wanted = withContext(Dispatchers.IO) { newest.filter { ThreadCache.updatedAt(it.id) != it.updatedAt } }
+            for (item in wanted) {
+                val detail = try {
+                    PortalApi.conversation(server, session, item.id)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    continue
+                }
+                DeviceCache.write { ThreadCache.save(detail) }
+            }
+        } finally {
+            prefetching = false
+        }
+    }
 
     suspend fun toggleAvailability(server: String, session: Session) {
         if (availabilityBusy) return
@@ -282,6 +381,8 @@ class ConversationsStore {
     companion object {
         const val PAGE = 40
         const val REMEMBERED_FILTERS = 8
+        /** The most rows the list route gives at once. */
+        private const val COLLECT_PAGE = 200
     }
 }
 
@@ -301,10 +402,6 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
     // A bulk action takes the whole inbox, so it is only offered while the whole inbox is what is on screen.
     val canBulk = session.has("inbox.delete") && store.query.isEmpty() && !store.filterActive
 
-    LaunchedEffect(store.filterKey, session.token) {
-        store.onExpired = { model.expireSession() }
-        store.start(server, session, scope)
-    }
     LaunchedEffect(foreground) { store.foreground = foreground; if (foreground && store.loaded) store.load(server, session, reset = true) }
     LaunchedEffect(model.inboxPath.size) { if (model.inboxPath.isEmpty() && store.loaded) store.load(server, session, reset = true) }
     BackHandler(enabled = archive) { store.show(ConversationsStore.Inbox.OPEN) }
@@ -352,7 +449,10 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
                 Text("${s.archive.open} · $archivedCount", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
             if (archive && canBulk && store.items.isNotEmpty()) Row(
-                Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !store.bulkBusy) { store.bulkError = null; confirmDeleteAll = true }.padding(vertical = 4.dp),
+                Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !store.bulkBusy) {
+                    // The sheet opens on a count of what it would delete, so the archive is read first.
+                    scope.launch { if (store.collectArchived(server, session)) confirmDeleteAll = true }
+                }.padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(Icons.Default.Delete, null, tint = palette.danger, modifier = Modifier.size(16.dp))
@@ -469,9 +569,9 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
     }
     if (confirmDeleteAll) {
         TypedConfirmationSheet(
-            title = s.archive.deleteAllTitle, detail = s.archive.deleteAllCopy.replace("{count}", (store.summary?.archived ?: store.items.size).toString()),
+            title = s.archive.deleteAllTitle, detail = s.archive.deleteAllCopy.replace("{count}", store.deletable.size.toString()),
             warning = s.archive.deleteUltimatum, prompt = s.archive.typeToConfirm, word = s.archive.deleteWord, confirmLabel = s.archive.deleteAll,
-            closeLabel = s.inbox.cancel, busy = store.bulkBusy, error = store.bulkError, onClose = { confirmDeleteAll = false },
+            closeLabel = s.inbox.cancel, busy = store.bulkBusy, error = store.bulkError, onClose = { confirmDeleteAll = false; store.bulkError = null },
         ) { scope.launch { if (store.deleteArchived(server, session)) confirmDeleteAll = false } }
     }
 }

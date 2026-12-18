@@ -18,9 +18,11 @@ object RichText {
     // An underscore or a tilde inside a word is part of it (an identifier, a
     // file name, "~5"), so those two marks only count at a word's edges.
     private const val WORD = "[\\p{L}\\p{N}_~]"
+    // An asterisk with a space beside it is a product sign or a bullet, so the
+    // single ones only count when they hug what they mark.
     private val pattern = Regex(
         "\\*\\*[^*]+\\*\\*" +
-            "|\\*[^*\\n]+\\*" +
+            "|\\*(?=\\S)[^*\\n]+(?<=\\S)\\*" +
             "|(?<!$WORD)_[^_\\n]+_(?!$WORD)" +
             "|(?<!$WORD)~(?=\\S)[^~\\n]+(?<=\\S)~(?!$WORD)" +
             "|```[^`]+```" +
@@ -29,8 +31,21 @@ object RichText {
             "|https?://[^\\s<>\")\\]]+",
     )
     private val markdownLink = Regex("^\\[([^\\]]+)\\]\\((https?://[^)\\s]+)\\)$")
+    private val bullet = Regex("^(\\s*)[-*]\\s+(?=\\S)")
+    private const val FENCE = "```"
 
-    fun parse(text: String): List<Run> {
+    /** A list item's dash or asterisk becomes the bullet it stands for, except inside a block of code. */
+    private fun withBullets(text: String): String {
+        var fenced = false
+        return text.split("\n").joinToString("\n") { line ->
+            val shown = if (fenced) line else bullet.replace(line, "$1• ")
+            if ((line.split(FENCE).size - 1) % 2 == 1) fenced = !fenced
+            shown
+        }
+    }
+
+    fun parse(source: String): List<Run> {
+        val text = withBullets(source)
         val runs = ArrayList<Run>()
         fun add(run: Run) {
             if (run.text.isEmpty()) return

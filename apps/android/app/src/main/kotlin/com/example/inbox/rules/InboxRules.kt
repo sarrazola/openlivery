@@ -52,9 +52,16 @@ object InboxRules {
     fun canReply(c: ConversationDetail, now: Instant = Instant.now()): Boolean =
         !isCall(c.channel) && c.status != ConversationStatus.RESOLVED && c.mode == ConversationMode.HUMAN && !isReplyWindowClosed(c, now)
 
-    /** The channel's connection is what stops replies, so waiting for a message will not help: someone has to reconnect it. */
-    fun needsReconnect(c: ConversationDetail): Boolean =
-        isSocialChannel(c.channel) && (c.replyBlockReason == "channel_disconnected" || c.replyBlockReason == "authorization_expired")
+    /** Why a social channel cannot be replied to; each one asks something different of the person. */
+    enum class SocialBlock { DISCONNECTED, AUTHORIZATION, CONTROL, WINDOW }
+
+    /** The server's reason as the footer explains it; one it does not name is the reply window. */
+    fun socialBlock(reason: String?): SocialBlock = when (reason) {
+        "channel_disconnected" -> SocialBlock.DISCONNECTED
+        "authorization_expired" -> SocialBlock.AUTHORIZATION
+        "another_app_controls_conversation" -> SocialBlock.CONTROL
+        else -> SocialBlock.WINDOW
+    }
 
     /**
      * Until when the assistant stays quiet because someone answered from the

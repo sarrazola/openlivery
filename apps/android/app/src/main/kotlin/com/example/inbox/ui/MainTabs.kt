@@ -37,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,6 +73,7 @@ fun MainTabs(model: AppModel, foreground: Boolean) {
     val accent = LocalAccent.current
     val palette = accent.palette
     val inboxStore = remember { ConversationsStore() }
+    val reportsStore = remember { ReportsStore() }
     var accountSheet by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -79,9 +81,21 @@ fun MainTabs(model: AppModel, foreground: Boolean) {
     val session = model.session ?: return
     val server = model.server
 
+    // The list keeps polling behind a thread and the other tabs: that poll is what
+    // notices a case that now needs a person, and what keeps the copies on the phone current.
+    LaunchedEffect(inboxStore.filterKey, session.token) {
+        inboxStore.onExpired = { model.expireSession() }
+        inboxStore.openConversation = { (model.inboxPath.lastOrNull() ?: model.contactsPath.lastOrNull())?.id }
+        inboxStore.start(server, session, scope)
+    }
+    LaunchedEffect(foreground) { inboxStore.foreground = foreground }
+    OnReconnect { if (foreground) inboxStore.load(server, session, reset = true) }
+
     val openChat = when (model.tab) { AppModel.Tab.CONTACTS -> model.contactsPath.lastOrNull(); else -> model.inboxPath.lastOrNull() }
     if (openChat != null) {
-        ChatScreen(model, openChat, foreground)
+        // One thread's screen is never reused for another: a staged file, a recording or an open
+        // dialog belongs to the conversation it was started in.
+        key(openChat.id) { ChatScreen(model, openChat, foreground) }
         return
     }
     BackHandler(enabled = model.tab != AppModel.Tab.INBOX) { model.tab = AppModel.Tab.INBOX }
@@ -91,7 +105,7 @@ fun MainTabs(model: AppModel, foreground: Boolean) {
             when (model.tab) {
                 AppModel.Tab.INBOX -> InboxScreen(model, inboxStore, foreground) { accountSheet = true }
                 AppModel.Tab.CONTACTS -> ContactsScreen(model)
-                AppModel.Tab.REPORTS -> ReportsScreen(model)
+                AppModel.Tab.REPORTS -> ReportsScreen(model, reportsStore)
                 AppModel.Tab.SETTINGS -> SettingsHost(model) { confirmSignOut = true }
             }
         }

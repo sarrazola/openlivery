@@ -28,6 +28,7 @@ import com.example.inbox.api.ContactField
 import com.example.inbox.api.ContactUpdate
 import com.example.inbox.api.ConversationStart
 import com.example.inbox.api.PortalApi
+import com.example.inbox.api.PortalChannel
 import com.example.inbox.rules.DialCodes
 import com.example.inbox.rules.Reports
 import com.example.inbox.rules.Templates
@@ -133,6 +134,16 @@ class RulesTest {
         // An unclosed mark is text, and so is one that would have to cross a line.
         assertEquals(listOf(Run("2 * 3 and _half")), RichText.parse("2 * 3 and _half"))
         assertEquals(listOf(Run("*one\ntwo*")), RichText.parse("*one\ntwo*"))
+    }
+
+    @Test
+    fun richTextTellsABulletAndAProductSignFromItalics() {
+        assertEquals(listOf(Run("• "), Run("Price", Style.BOLD), Run(": 10 USD")), RichText.parse("* **Price**: 10 USD"))
+        assertEquals(listOf(Run("2 * 3 = 6 and 4 * 5 = 20")), RichText.parse("2 * 3 = 6 and 4 * 5 = 20"))
+        assertEquals(listOf(Run("Options:\n• one\n  • "), Run("two", Style.ITALIC)), RichText.parse("Options:\n- one\n  * *two*"))
+        // A dash inside a sentence or in front of a number stays what it is, and so does a list inside code.
+        assertEquals(listOf(Run("well - no, it is -5")), RichText.parse("well - no, it is -5"))
+        assertEquals(listOf(Run("- a\n- b", Style.CODE)), RichText.parse("```\n- a\n- b\n```"))
     }
 
     @Test
@@ -246,6 +257,19 @@ class RulesTest {
         val json = ContactUpdate(name = "Ana \"A\"", attributes = mapOf("favoriteColor" to "Blue")).toJson()
         assertEquals("""{"name":"Ana \"A\"","attributes":{"favoriteColor":"Blue"}}""", json)
         assertTrue(ApiClient.encode(ContactCreate(name = "Ana", phone = "573001234567", attributes = mapOf("favoriteColor" to "Blue"))).contains("\"favoriteColor\":\"Blue\""))
+    }
+
+    @Test
+    fun customFieldsAreSentOnlyWhenOneOfThemChanged() {
+        val fields = listOf(ContactField(key = "favoriteColor", label = "Colour"), ContactField(key = "city", label = "City"))
+        val stored = mapOf("favoriteColor" to "Blue", "size" to "kept elsewhere")
+        // Untouched values stay out of the request, so a name-only edit cannot write over what was stored since.
+        assertNull(ContactField.payload(fields, mapOf("favoriteColor" to " Blue ", "city" to "  "), stored))
+        assertEquals("""{"name":"Ana"}""", ContactUpdate(name = "Ana", attributes = ContactField.payload(fields, stored, stored)).toJson())
+        // A changed one sends the whole known set, the empty ones included so they clear.
+        assertEquals(mapOf("favoriteColor" to "Blue", "city" to "Cali"), ContactField.payload(fields, mapOf("favoriteColor" to "Blue", "city" to " Cali "), stored))
+        assertEquals(mapOf("favoriteColor" to "", "city" to ""), ContactField.payload(fields, emptyMap(), stored))
+        assertNull(ContactField.payload(emptyList(), mapOf("city" to "Cali"), stored))
     }
 
     @Test
@@ -390,14 +414,46 @@ class RulesTest {
         val open = detail("telegram", true, null).copy(humanReplyWindowOpen = true)
         assertTrue(InboxRules.canReply(open, now))
         assertFalse(InboxRules.humanWindowOnly(open, now))
-        assertFalse(InboxRules.needsReconnect(open))
         val down = detail("telegram", false, null).copy(humanReplyWindowOpen = false, replyBlockReason = "channel_disconnected")
         assertFalse(InboxRules.canReply(down, now))
-        assertTrue(InboxRules.needsReconnect(down))
-        assertTrue(InboxRules.needsReconnect(detail("instagram", false, null).copy(replyBlockReason = "authorization_expired")))
-        assertFalse(InboxRules.needsReconnect(detail("instagram", false, null).copy(replyBlockReason = "reply_window_closed")))
         // Instagram still needs its deadline.
         assertFalse(InboxRules.canReply(detail("instagram", true, null).copy(humanReplyWindowOpen = true), now))
+    }
+
+    @Test
+    fun aBlockedSocialChannelSaysWhatToDoAboutIt() {
+        assertEquals(InboxRules.SocialBlock.DISCONNECTED, InboxRules.socialBlock("channel_disconnected"))
+        assertEquals(InboxRules.SocialBlock.AUTHORIZATION, InboxRules.socialBlock("authorization_expired"))
+        assertEquals(InboxRules.SocialBlock.CONTROL, InboxRules.socialBlock("another_app_controls_conversation"))
+        assertEquals(InboxRules.SocialBlock.WINDOW, InboxRules.socialBlock("reply_window_closed"))
+        assertEquals(InboxRules.SocialBlock.WINDOW, InboxRules.socialBlock(null))
+        for (strings in listOf(ChatStrings.en, ChatStrings.es)) {
+            val hints = InboxRules.SocialBlock.entries.map { strings.socialHint(it) }
+            assertEquals(hints.size, hints.toSet().size)
+            assertEquals(strings.socialWindowHint, strings.socialHint(InboxRules.SocialBlock.WINDOW))
+        }
+    }
+
+    @Test
+    fun aConversationIsMatchedToTheLineItRunsOn() {
+        val sales = PortalChannel(channel = "whatsapp_cloud", id = "l1", label = " Sales ", phoneNumber = "+57 300 123 4567")
+        val support = PortalChannel(channel = "whatsapp_cloud", id = "l2", phoneNumber = "+57 300 765 4321")
+        val bridge = PortalChannel(channel = "whatsapp", id = "l3", displayName = "Front desk")
+        assertEquals("Sales", Conversations.lineName(sales))
+        assertEquals("···4321", Conversations.lineName(support))
+        assertEquals("Front desk", Conversations.lineName(bridge))
+        val lines = listOf(sales, support, bridge)
+        val onSupport = Conversation(id = "c1", channel = "whatsapp_cloud", accountLabel = "···4321")
+        assertTrue(Conversations.runsOn(onSupport, support, lines))
+        assertFalse(Conversations.runsOn(onSupport, sales, lines))
+        assertFalse(Conversations.runsOn(onSupport, bridge, lines))
+        // A row carries no account name when its channel has a single unnamed line.
+        assertTrue(Conversations.runsOn(Conversation(id = "c2", channel = "whatsapp"), bridge, lines))
+        assertFalse(Conversations.runsOn(Conversation(id = "c3", channel = "whatsapp_cloud"), sales, lines))
+        assertEquals(
+            """{"channel":"whatsapp","channel_id":"l3","text":"Hello"}""",
+            ApiClient.encode(ConversationStart("whatsapp", channelId = bridge.id, text = "Hello")),
+        )
     }
 
     @Test
@@ -412,6 +468,13 @@ class RulesTest {
         val call = ApiClient.json.decodeFromString(ConversationDetail.serializer(), """{"id":"c","channel":"phone","phone_call":{"caller":"+573001234567","started_at":"2026-01-01T10:00:00Z","ended_at":null,"duration_seconds":null,"summary":null,"recording":"unread by this client"}}""").phoneCall
         assertEquals("+573001234567", call!!.caller)
         assertNull(call.endedAt)
+        assertNull(call.costUsd)
+        val ended = ApiClient.json.decodeFromString(ConversationDetail.serializer(), """{"id":"c","channel":"phone","phone_call":{"ended_at":"2026-01-01T10:02:05Z","duration_seconds":125,"cost_usd":0.0425}}""").phoneCall
+        assertEquals(0.0425, ended!!.costUsd!!, 0.0)
+        assertEquals("$0.042", Conversations.callCost(0.042))
+        assertEquals("$1.500", Conversations.callCost(1.5))
+        assertEquals("Cost", ChatStrings.en.callCost)
+        assertEquals("Costo", ChatStrings.es.callCost)
     }
 
     @Test

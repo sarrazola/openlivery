@@ -45,6 +45,7 @@ import com.example.inbox.push.PushRegistrar
 import com.example.inbox.ui.Accent
 import com.example.inbox.ui.LocalAccent
 import com.example.inbox.ui.MainTabs
+import com.example.inbox.ui.OnReconnect
 import com.example.inbox.ui.Palette
 import com.example.inbox.ui.PrimaryButton
 import com.example.inbox.ui.PrivacyScreen
@@ -76,10 +77,11 @@ fun RootView(model: AppModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(Unit) { model.restore() }
-    // The permission is asked only once the server has said it can notify, so a prompt never leads to nothing.
+    OnReconnect { model.connectivityChanged(true) }
+    // The permission is asked once the inbox is up: what its polls find is notified even when the server pushes nothing.
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(model.wantsNotifications) {
-        if (model.wantsNotifications && PushRegistrar.configured && Build.VERSION.SDK_INT >= 33) notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        if (model.wantsNotifications && Build.VERSION.SDK_INT >= 33) notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->

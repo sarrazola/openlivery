@@ -130,7 +130,7 @@ data class MessageButton(val type: String = "", val text: String = "")
 @Serializable
 data class PhoneCall(
     val caller: String? = null, val startedAt: String = "", val endedAt: String? = null,
-    val durationSeconds: Int? = null, val summary: String? = null,
+    val durationSeconds: Int? = null, val costUsd: Double? = null, val summary: String? = null,
 )
 
 /** A file staged for sending: where it is, what to call it and its type. */
@@ -351,6 +351,17 @@ data class ContactField(val key: String, val label: String = "", val kind: Strin
             if (fields.isEmpty()) return null
             return fields.associate { it.key to (values[it.key] ?: "").trim() }
         }
+
+        /**
+         * The same set, but only when the person changed a custom value. A save
+         * replaces the whole set on the server, so an edit of the name alone must
+         * not carry values read earlier over what the agent or a teammate stored since.
+         */
+        fun payload(fields: List<ContactField>, values: Map<String, String>, stored: Map<String, String>): Map<String, String>? {
+            val next = payload(fields, values) ?: return null
+            val changed = fields.any { (next[it.key] ?: "") != (stored[it.key] ?: "").trim() }
+            return if (changed) next else null
+        }
     }
 }
 
@@ -391,7 +402,7 @@ data class PortalReport(
 
 @Serializable
 data class PortalChannel(
-    val channel: String = "", val status: String = "", val phoneNumber: String? = null, val displayName: String? = null,
+    val channel: String = "", val status: String = "", val label: String? = null, val phoneNumber: String? = null, val displayName: String? = null,
     val supportsTemplates: Boolean = false, val id: String? = null, val provider: String? = null, val externalAccountId: String? = null,
     val username: String? = null, val capabilities: ChannelCapabilities? = null,
 ) {

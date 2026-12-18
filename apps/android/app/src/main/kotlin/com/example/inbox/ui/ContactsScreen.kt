@@ -75,6 +75,9 @@ import com.example.inbox.rules.InboxRules
 import com.example.inbox.rules.Reports
 import java.time.LocalDate
 import com.example.inbox.rules.When
+import com.example.inbox.storage.ComposerDrafts
+import com.example.inbox.storage.DeviceCache
+import com.example.inbox.storage.ThreadCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -105,6 +108,8 @@ class ContactsStore {
     private var generation = 0
     private var detailGeneration = 0
     private var offset = 0
+    /** Every case of the open contact, whatever days its history is narrowed to. */
+    private var threads: List<String> = emptyList()
 
     val query: String get() = search.trim()
 
@@ -140,7 +145,8 @@ class ContactsStore {
             offset += rows.size; hasMore = rows.size == PAGE; error = null
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { if (current == generation) error = message(e, ContactsStrings.current.loadFailed) }
-        if (current == generation) loadingMore = false
+        // Also when the row that asked scrolled away mid-request, or no later page could ever be asked for.
+        finally { if (current == generation) loadingMore = false }
     }
 
     /** A failure here only hides the tag strip; the list still loads whole. */
@@ -175,7 +181,7 @@ class ContactsStore {
     }
 
     suspend fun open(contact: Contact, server: String, session: Session) {
-        selected = contact; history = emptyList(); channels = emptyList(); detailLoading = true; detailError = null
+        selected = contact; history = emptyList(); threads = emptyList(); channels = emptyList(); detailLoading = true; detailError = null
         historyRange = null; historyLoading = false
         detailGeneration += 1
         val current = detailGeneration
@@ -185,7 +191,9 @@ class ContactsStore {
             val lines = runCatching { PortalApi.channels(server, session) }.getOrDefault(emptyList())
             loadFields(server, session)
             if (current != detailGeneration) return
-            selected = fresh; history = rows; channels = lines.filter { InboxRules.isWhatsApp(it.channel) }
+            selected = fresh; threads = rows.map { it.id }; channels = lines.filter { InboxRules.isWhatsApp(it.channel) }
+            // Days picked while this was on its way already narrowed the list; the whole history must not replace it.
+            if (historyRange == null) history = rows
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { if (current == detailGeneration) detailError = message(e, ContactsStrings.current.loadFailed) }
         if (current == detailGeneration) detailLoading = false
@@ -243,12 +251,16 @@ class ContactsStore {
         finally { busy = false }
     }
 
+    /** Final: the contact's conversations go with it, the copies on this phone included. */
     suspend fun delete(server: String, session: Session): Boolean {
         val current = selected ?: return false
         if (busy) return false
         busy = true; detailError = null
         return try {
+            val gone = (threads + history.map { it.id }).distinct()
             PortalApi.deleteContact(server, session, current.id)
+            DeviceCache.write { ThreadCache.remove(gone) }
+            ComposerDrafts.removeConversations(gone)
             items = items.filter { it.id != current.id }
             load(server, session)
             true
@@ -413,7 +425,11 @@ private fun ContactPanel(model: AppModel, store: ContactsStore, panel: String, o
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ActionTile(cs.edit, Icons.Default.Edit, enabled = !store.detailLoading && !store.busy, Modifier.weight(1f)) { store.detailError = null; onPanel("edit") }
+                        ActionTile(cs.edit, Icons.Default.Edit, enabled = !store.detailLoading && !store.busy, Modifier.weight(1f)) {
+                            store.detailError = null; onPanel("edit")
+                            // The definitions can change while the card stays open; a save built on stale ones is refused.
+                            scope.launch { store.loadFields(server, session) }
+                        }
                         ActionTile(cs.start, Icons.Default.Chat, enabled = !store.detailLoading && !contact.phone.isNullOrEmpty() && store.channels.isNotEmpty(), Modifier.weight(1f)) { store.detailError = null; onPanel("start") }
                     }
                     if (contact.phone.isNullOrEmpty()) Text(cs.noPhone, color = palette.muted, fontSize = 13.sp)
@@ -440,7 +456,11 @@ private fun ContactPanel(model: AppModel, store: ContactsStore, panel: String, o
                     Text(contact.notes.ifEmpty { cs.noNotes }, color = if (contact.notes.isEmpty()) palette.muted else palette.ink)
                     val range = store.historyRange
                     val context = LocalContext.current
-                    fun narrow(next: Pair<LocalDate, LocalDate>?) { scope.launch { store.narrowHistory(next, server, session) } }
+                    // Hand-picked days are a draft until Apply: each of the two pickers alone would ask for a range nobody chose.
+                    var customRange by remember(contact.id) { mutableStateOf(false) }
+                    var draftFrom by remember(contact.id) { mutableStateOf(LocalDate.now().minusDays(29)) }
+                    var draftTo by remember(contact.id) { mutableStateOf(LocalDate.now()) }
+                    fun narrow(next: Pair<LocalDate, LocalDate>?) { customRange = false; scope.launch { store.narrowHistory(next, server, session) } }
                     Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         SectionTitle(cs.history, Modifier.weight(1f))
                         val presets = listOf("last7" to cs.last7, "last30" to cs.last30, "thisMonth" to cs.thisMonth, "lastMonth" to cs.lastMonth)
@@ -450,15 +470,16 @@ private fun ContactPanel(model: AppModel, store: ContactsStore, panel: String, o
                         ) { key ->
                             when (key) {
                                 "" -> narrow(null)
-                                // Custom starts from what is showing, and the two days below move it.
-                                "custom" -> narrow(range ?: Reports.preset("last30"))
+                                // Custom starts from what is showing, and nothing is asked for until the days are applied.
+                                "custom" -> { range?.let { draftFrom = it.first; draftTo = it.second }; customRange = true }
                                 else -> narrow(Reports.preset(key))
                             }
                         }
                     }
-                    if (range != null) Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        DayButton(cs.from, range.first, Modifier.weight(1f)) { pickDay(context, range.first) { picked -> narrow(picked to maxOf(picked, range.second)) } }
-                        DayButton(cs.to, range.second, Modifier.weight(1f)) { pickDay(context, range.second) { picked -> narrow(minOf(picked, range.first) to picked) } }
+                    if (customRange) Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        DayButton(cs.from, draftFrom, Modifier.weight(1f)) { pickDay(context, draftFrom) { picked -> draftFrom = picked; draftTo = maxOf(picked, draftTo) } }
+                        DayButton(cs.to, draftTo, Modifier.weight(1f)) { pickDay(context, draftTo) { picked -> draftTo = picked; draftFrom = minOf(picked, draftFrom) } }
+                        Text(cs.applyDates, color = accent.color, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { narrow(draftFrom to draftTo) }.padding(horizontal = 6.dp, vertical = 10.dp))
                     }
                     if (store.detailLoading || store.historyLoading) ContactsSkeleton(Strings.current.inbox.loading, 2)
                     else if (store.history.isEmpty()) Text(if (range != null) cs.noHistoryInRange else cs.noHistory, color = palette.muted)
@@ -547,7 +568,7 @@ private fun ContactEditor(contact: Contact?, fields: List<ContactField>, busy: B
             val trimmedEmail = email.trim()
             if (trimmedEmail.isNotEmpty() && !Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$").matches(trimmedEmail)) { error = cs.invalidEmail; return@PrimaryButton }
             error = null
-            onSave(ContactUpdate(name.trim(), trimmedPhone.ifEmpty { null }, trimmedEmail.ifEmpty { null }, clearEmail = trimmedEmail.isEmpty(), notes = notes.trim(), attributes = ContactField.payload(fields, attributes)))
+            onSave(ContactUpdate(name.trim(), trimmedPhone.ifEmpty { null }, trimmedEmail.ifEmpty { null }, clearEmail = trimmedEmail.isEmpty(), notes = notes.trim(), attributes = ContactField.payload(fields, attributes, contact?.attributes ?: emptyMap())))
         }
     }
 }
@@ -644,7 +665,10 @@ private fun StartConversation(model: AppModel, contact: Contact, channels: List<
     val palette = accent.palette
     val session = model.session ?: return
     val server = model.server
-    var channel by remember { mutableStateOf(channels.firstOrNull()?.channel ?: "") }
+    // The line is kept by its id: a business can have several on one channel, and the server sends from the one named.
+    var lineId by remember { mutableStateOf(channels.firstOrNull()?.listId ?: "") }
+    val line = channels.firstOrNull { it.listId == lineId }
+    val channel = line?.channel ?: ""
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -653,7 +677,7 @@ private fun StartConversation(model: AppModel, contact: Contact, channels: List<
     var attempt by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val approved = channel == "whatsapp_cloud"
-    val existing = history.firstOrNull { it.status == ConversationStatus.OPEN && it.channel == channel }
+    val existing = line?.let { chosen -> history.firstOrNull { it.status == ConversationStatus.OPEN && Conversations.runsOn(it, chosen, channels) } }
     val values = remember(contact) { TemplateContactValues(contact.name ?: "", contact.phone?.filter { it.isDigit() } ?: "", contact.email ?: "", session.userName) }
 
     fun send(start: ConversationStart) {
@@ -675,8 +699,12 @@ private fun StartConversation(model: AppModel, contact: Contact, channels: List<
     }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FieldLabel(cs.chooseLine)
-        channels.forEach { line ->
-            ChoiceRow(if (line.channel == "whatsapp_cloud") "WhatsApp Business" else "WhatsApp", listOfNotNull(line.displayName, line.phoneNumber).filter { it.isNotEmpty() }.joinToString(" · "), channel == line.channel, enabled = !busy) { channel = line.channel; error = null }
+        channels.forEach { option ->
+            ChoiceRow(
+                if (option.channel == "whatsapp_cloud") "WhatsApp Business" else "WhatsApp",
+                listOfNotNull(option.label, option.displayName, option.phoneNumber).filter { it.isNotBlank() }.joinToString(" · "),
+                lineId == option.listId, enabled = !busy,
+            ) { lineId = option.listId; error = null }
         }
         when {
             existing != null -> {
@@ -699,7 +727,7 @@ private fun StartConversation(model: AppModel, contact: Contact, channels: List<
                     TemplateSendForm(chosen, enabled = !busy)
                     error?.let { Text(it, color = palette.danger) }
                     Spacer(Modifier.height(12.dp))
-                    PrimaryButton(ChatStrings.current.sendTemplate, enabled = chosen.isComplete, busy = busy) { send(ConversationStart("whatsapp_cloud", template = chosen.payload)) }
+                    PrimaryButton(ChatStrings.current.sendTemplate, enabled = chosen.isComplete, busy = busy) { send(ConversationStart("whatsapp_cloud", channelId = line?.id, template = chosen.payload)) }
                 }
             }
             else -> {
@@ -708,7 +736,7 @@ private fun StartConversation(model: AppModel, contact: Contact, channels: List<
                 FormTextField(message, { message = it }, multiline = true, enabled = !busy)
                 error?.let { Text(it, color = palette.danger) }
                 Spacer(Modifier.height(12.dp))
-                PrimaryButton(cs.send, enabled = message.isNotBlank(), busy = busy) { send(ConversationStart("whatsapp", text = message.trim())) }
+                PrimaryButton(cs.send, enabled = message.isNotBlank(), busy = busy) { send(ConversationStart("whatsapp", channelId = line?.id, text = message.trim())) }
             }
         }
     }

@@ -17,7 +17,7 @@ class ContactsStrings(
     val deleteConfirm: String, val deleteFailed: String, val merge: String, val mergeTitle: String, val mergeDescription: String,
     val mergePrimaryLabel: String, val mergeNoCandidates: String, val mergeWarning: String, val mergeConfirm: String, val mergeFailed: String,
     val allTags: String, val dates: String, val clearDates: String, val last7: String, val last30: String, val thisMonth: String, val lastMonth: String,
-    val customDates: String, val from: String, val to: String, val noHistoryInRange: String,
+    val customDates: String, val from: String, val to: String, val applyDates: String, val noHistoryInRange: String,
     val moreActions: String, val copyPhone: String, val copyEmail: String, val copied: String, val fieldsHeading: String, val fieldsEmpty: String,
 ) {
     /** Why WhatsApp cannot block this contact right now, when the server said. */
@@ -62,7 +62,7 @@ class ContactsStrings(
             mergePrimaryLabel = "Primary contact (the one that stays)", mergeNoCandidates = "There is no other contact to merge with.",
             mergeWarning = "{merged} will be deleted and their conversations will move to {primary}.", mergeConfirm = "Merge contact",
             mergeFailed = "Could not merge these contacts", allTags = "All", dates = "Dates", clearDates = "Clear dates", last7 = "Last 7 days", last30 = "Last 30 days",
-            thisMonth = "This month", lastMonth = "Last month", customDates = "Custom", from = "From", to = "To", noHistoryInRange = "No conversations in that range.",
+            thisMonth = "This month", lastMonth = "Last month", customDates = "Custom", from = "From", to = "To", applyDates = "Apply", noHistoryInRange = "No conversations in that range.",
             moreActions = "More actions", copyPhone = "Copy phone number", copyEmail = "Copy e-mail", copied = "Copied", fieldsHeading = "Details",
             fieldsEmpty = "Nothing saved yet. The agent fills these in conversation, or edit the contact.",
         )
@@ -99,7 +99,7 @@ class ContactsStrings(
             mergePrimaryLabel = "Contacto principal (el que se conserva)", mergeNoCandidates = "No hay otro contacto con quien fusionar.",
             mergeWarning = "{merged} se eliminará y sus conversaciones pasarán a {primary}.", mergeConfirm = "Fusionar contacto",
             mergeFailed = "No pudimos fusionar los contactos", allTags = "Todas", dates = "Fechas", clearDates = "Quitar fechas", last7 = "Últimos 7 días", last30 = "Últimos 30 días",
-            thisMonth = "Este mes", lastMonth = "Mes pasado", customDates = "Otro", from = "Desde", to = "Hasta", noHistoryInRange = "No hay conversaciones en ese rango.",
+            thisMonth = "Este mes", lastMonth = "Mes pasado", customDates = "Otro", from = "Desde", to = "Hasta", applyDates = "Aplicar", noHistoryInRange = "No hay conversaciones en ese rango.",
             moreActions = "Más acciones", copyPhone = "Copiar número de teléfono", copyEmail = "Copiar correo", copied = "Copiado", fieldsHeading = "Datos",
             fieldsEmpty = "Nada guardado aún. El agente los completa en la conversación, o edita el contacto.",
         )
