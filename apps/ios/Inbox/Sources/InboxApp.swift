@@ -40,7 +40,20 @@ struct RootView: View {
 
     @ViewBuilder
     private func content(_ palette: Palette) -> some View {
-        if model.screen == .loading || model.privacyChecking {
+        if let session = model.session, model.privacyApproved, model.screen == .main {
+            // The signed-in screens stay mounted while the session is checked
+            // again, so coming back from the background finds every screen,
+            // sheet and draft where it was. The veil only covers them.
+            ZStack {
+                MainTabsView()
+                    .environment(\.accent, Accent(brandHex: session.branding.brandColor, scheme: scheme))
+                    .accessibilityHidden(model.privacyChecking)
+                if model.privacyChecking {
+                    palette.canvas.ignoresSafeArea()
+                    ProgressView().tint(palette.muted)
+                }
+            }
+        } else if model.screen == .loading || model.privacyChecking {
             ProgressView().tint(palette.muted)
         } else if model.screen == .reconnect {
             ReconnectView()
@@ -48,9 +61,6 @@ struct RootView: View {
             SignInView()
         } else if let session = model.session, !model.privacyApproved || model.screen == .privacy {
             PrivacyView(session: session, server: model.server, accepted: model.privacyApproved)
-                .environment(\.accent, Accent(brandHex: session.branding.brandColor, scheme: scheme))
-        } else if let session = model.session {
-            MainTabsView()
                 .environment(\.accent, Accent(brandHex: session.branding.brandColor, scheme: scheme))
         }
     }

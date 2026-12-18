@@ -51,7 +51,11 @@ struct ConversationsView: View {
                 await store.start(server, session)
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { Task { await store.load(server, session, reset: true) } }
+                store.foreground = phase == .active
+                if phase == .active, !model.privacyChecking { Task { await store.load(server, session, reset: true) } }
+            }
+            .onChange(of: model.privacyChecking) { _, checking in
+                if !checking { Task { await store.load(server, session, reset: true) } }
             }
             .onChange(of: Connectivity.shared.online) { _, online in
                 if online { Task { await store.load(server, session, reset: true) } }
@@ -104,12 +108,11 @@ struct ConversationsView: View {
         return VStack(alignment: .leading, spacing: 12) {
             SearchField(text: $store.search, placeholder: s.search)
             HStack(spacing: 10) {
-                Picker("", selection: $store.status) {
+                Picker("", selection: Binding(get: { store.status }, set: { store.show($0) })) {
                     Text("\(s.open) \(store.summary.map { String($0.open) } ?? "")").tag(ConversationStatus.open)
                     Text("\(s.resolved) \(store.summary.map { String($0.resolved) } ?? "")").tag(ConversationStatus.resolved)
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: store.status) { _, _ in store.folder = .all }
                 Button { sheet = .filters } label: {
                     Image(systemName: "slider.horizontal.3").foregroundStyle(accent.color)
                         .frame(width: 45, height: 36)
@@ -215,6 +218,7 @@ struct ConversationsView: View {
                     .onTapGesture { Task { await store.load(server, session, append: true) } }
             }
         }
+        .id(store.filterKey)
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.immediately)
@@ -360,19 +364,45 @@ final class ConversationsStore {
     var hasMore = false
     var error: String?
 
+    /// False while the app is in the background: the poll waits instead of asking.
+    var foreground = true
+
+    /// What a filter last showed, so going back to it draws at once.
+    private struct Page { var items: [Conversation]; var nextOffset: Int; var hasMore: Bool }
+
     private static let pageSize = 40
+    private static let rememberedFilters = 8
     private var nextOffset = 0
     private var requestId = 0
     private var fetching = false
     private var pollTask: Task<Void, Never>?
     private var contextLoaded = false
+    private var shownKey: String?
+    private var pages: [String: Page] = [:]
+    private var pageOrder: [String] = []
 
     var query: String { search.trimmingCharacters(in: .whitespaces) }
     var filterActive: Bool { !team.isEmpty || !channel.isEmpty }
     /// The unfiltered open list: the one view the launch snapshot keeps.
     private var isDefaultView: Bool { status == .open && folder == .all && query.isEmpty && team.isEmpty && channel.isEmpty }
-    /// Changing any of these restarts the list from the first page.
-    var filterKey: String { "\(status.rawValue)|\(folder)|\(team)|\(channel)|\(query)" }
+    /// Changing any of these shows another list.
+    var filterKey: String { "\(scopeKey)|\(query)" }
+    /// The filter without the search text.
+    private var scopeKey: String { "\(status.rawValue)|\(folder)|\(team)|\(channel)" }
+
+    /// Open and resolved are two inboxes: each starts on its whole list.
+    func show(_ next: ConversationStatus) {
+        guard next != status else { return }
+        folder = .all
+        status = next
+    }
+
+    private func remember(_ key: String, _ page: Page) {
+        pages[key] = page
+        pageOrder.removeAll { $0 == key }
+        pageOrder.append(key)
+        while pageOrder.count > ConversationsStore.rememberedFilters { pages[pageOrder.removeFirst()] = nil }
+    }
 
     func clearFilters() {
         search = ""
@@ -391,16 +421,33 @@ final class ConversationsStore {
     /// Runs for as long as the screen is on with this filter key.
     func start(_ server: String, _ session: Session) async {
         pollTask?.cancel()
-        items = []
-        loaded = false
-        hasMore = false
-        error = nil
-        nextOffset = 0
         requestId += 1
-        // The last launch's first page fills the screen while this one loads.
-        if isDefaultView, let snapshot = SnapshotStore.load(server: server, token: session.token) {
-            items = snapshot.conversations
-            summary = snapshot.summary
+        let key = filterKey
+        if key != shownKey {
+            let sameScope = shownKey?.hasPrefix("\(scopeKey)|") == true
+            shownKey = key
+            error = nil
+            if let page = pages[key] {
+                // Seen before: its rows are back at once and refresh behind.
+                items = page.items
+                nextOffset = page.nextOffset
+                hasMore = page.hasMore
+                loaded = true
+            } else if sameScope, loaded {
+                // Only the search text changed: the rows stay until the answer replaces them.
+                nextOffset = 0
+                hasMore = false
+            } else {
+                items = []
+                loaded = false
+                hasMore = false
+                nextOffset = 0
+                // The last launch's first page fills the screen while this one loads.
+                if isDefaultView, let snapshot = SnapshotStore.load(server: server, token: session.token) {
+                    items = snapshot.conversations
+                    if summary == nil { summary = snapshot.summary }
+                }
+            }
         }
         // Teams and availability are not needed to draw the list, so they load beside it.
         if !contextLoaded { Task { await self.loadContext(server, session) } }
@@ -413,7 +460,7 @@ final class ConversationsStore {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(8))
                 guard !Task.isCancelled, let self else { return }
-                await self.load(server, session)
+                if self.foreground { await self.load(server, session) }
             }
         }
         await pollTask?.value
@@ -440,6 +487,7 @@ final class ConversationsStore {
         if fetching && !reset { return }
         requestId += 1
         let id = requestId
+        let key = filterKey
         fetching = true
         if append { loadingMore = true }
         defer {
@@ -465,11 +513,13 @@ final class ConversationsStore {
                     if exhausted { break }
                 }
             }
-            guard id == requestId else { return }
+            // An answer for a filter the person has since left is not shown.
+            guard id == requestId, key == filterKey else { return }
             nextOffset = offset + rows.count
             items = InboxRules.mergePages(append ? items : [], rows)
             hasMore = !exhausted
             error = nil
+            if query.isEmpty { remember(key, Page(items: items, nextOffset: nextOffset, hasMore: hasMore)) }
             // Only the unfiltered open list is a faithful picture of what needs a person.
             if status == .open, folder == .all, query.isEmpty, team.isEmpty, channel.isEmpty {
                 LocalAlerts.shared.observe(items, session: session, openConversationId: openConversation())
@@ -483,7 +533,7 @@ final class ConversationsStore {
         } catch is CancellationError {
         } catch let failure as APIError {
             guard id == requestId else { return }
-            if failure.isUnauthorized { onExpired?() } else { error = failure.message }
+            if failure.isUnauthorized { onExpired?() } else if !failure.isGated { error = failure.message }
         } catch {
             guard id == requestId else { return }
             self.error = Strings.current.list.loadFailed

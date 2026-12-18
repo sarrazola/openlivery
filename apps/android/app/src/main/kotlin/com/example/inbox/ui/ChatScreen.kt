@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +73,8 @@ class ChatStore(conversation: Conversation) {
     var error by mutableStateOf<String?>(null)
     var hasNewMessages by mutableStateOf(false)
     var nearBottom = true
+    /** True until the thread has made its first jump to the latest message. */
+    var initialScrollPending = true
     var foreground = true
     var onExpired: (() -> Unit)? = null
 
@@ -122,7 +125,8 @@ class ChatStore(conversation: Conversation) {
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
-            report(error, "load")
+            // The app closes its own gate while the session is checked; the next tick asks again.
+            if ((error as? ApiException)?.isGated != true) report(error, "load")
         } finally {
             loading = false
         }
@@ -176,9 +180,25 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
     LaunchedEffect(conversation.id) { store.onExpired = { model.expireSession() }; store.start(server, session) }
     LaunchedEffect(foreground) { store.foreground = foreground; if (foreground) { now = Instant.now(); store.load(server, session) } }
     LaunchedEffect(Unit) { while (true) { delay(5_000); now = Instant.now() } }
+    // Whether the latest message is on screen, read from the list itself: a
+    // person reading further up is not pulled down when a new one arrives.
+    val atBottom by remember(listState) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()
+            last == null || last.index >= info.totalItemsCount - 1
+        }
+    }
+    LaunchedEffect(atBottom) {
+        if (store.initialScrollPending) return@LaunchedEffect
+        store.nearBottom = atBottom
+        if (atBottom) store.hasNewMessages = false
+    }
     LaunchedEffect(detail.messages.lastOrNull()?.id, store.loaded) {
-        if (store.loaded && detail.messages.isNotEmpty() && (store.nearBottom || listState.firstVisibleItemIndex == 0)) {
+        if (store.loaded && detail.messages.isNotEmpty() && (store.initialScrollPending || store.nearBottom)) {
             listState.scrollToItem(detail.messages.size - 1)
+            store.initialScrollPending = false
+            store.nearBottom = true
         }
     }
 

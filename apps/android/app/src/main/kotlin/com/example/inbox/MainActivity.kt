@@ -102,13 +102,20 @@ fun RootView(model: AppModel) {
         CompositionLocalProvider(LocalAccent provides accent) {
             Box(Modifier.fillMaxSize().background(palette.canvas)) {
                 when {
+                    // The signed-in screens stay composed while the session is checked
+                    // again, so coming back from the background finds every screen,
+                    // sheet and draft where it was. The veil only covers them.
+                    model.session != null && model.privacyApproved && model.screen == AppModel.Screen.MAIN -> {
+                        MainTabs(model, foreground && !model.privacyChecking)
+                        if (model.privacyChecking) {
+                            Box(Modifier.fillMaxSize().background(palette.canvas), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = palette.muted) }
+                        }
+                    }
                     model.screen == AppModel.Screen.LOADING || model.privacyChecking ->
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = palette.muted) }
                     model.screen == AppModel.Screen.RECONNECT -> ReconnectView(model)
                     model.screen == AppModel.Screen.SIGN_IN || model.session == null -> SignInScreen(model)
-                    !model.privacyApproved || model.screen == AppModel.Screen.PRIVACY ->
-                        PrivacyScreen(model, model.session!!, model.server, model.privacyApproved)
-                    else -> MainTabs(model, foreground)
+                    else -> PrivacyScreen(model, model.session!!, model.server, model.privacyApproved)
                 }
                 if (model.signOutBusy) {
                     Box(Modifier.fillMaxSize().background(palette.canvas), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = palette.muted) }

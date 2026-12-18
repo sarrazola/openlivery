@@ -81,6 +81,9 @@ struct ChatView: View {
                 store.foreground = phase == .active
                 if phase == .active { now = Date(); Task { await store.load(server, session) } }
             }
+            .onChange(of: model.privacyChecking) { _, checking in
+                if !checking { Task { await store.load(server, session) } }
+            }
             .onChange(of: Connectivity.shared.online) { _, online in
                 if online { Task { await store.load(server, session, manual: true) } }
             }
@@ -223,11 +226,17 @@ struct ChatView: View {
             .onChange(of: detail.messages.last?.id) { _, _ in
                 if store.nearBottom || store.initialScrollPending { proxy.scrollTo("bottom", anchor: .bottom) }
             }
-            .onChange(of: store.loaded) { _, loaded in
-                if loaded {
+            // This view exists only once the thread has loaded, so the first
+            // jump to the latest message hangs from its appearance. The list is
+            // lazy: the jump is repeated while the rows above settle.
+            .task {
+                guard store.initialScrollPending else { return }
+                for pause in [0, 60, 150, 350] {
+                    try? await Task.sleep(for: .milliseconds(pause))
+                    guard !Task.isCancelled else { return }
                     proxy.scrollTo("bottom", anchor: .bottom)
-                    Task { try? await Task.sleep(for: .milliseconds(150)); proxy.scrollTo("bottom", anchor: .bottom); store.initialScrollPending = false }
                 }
+                store.initialScrollPending = false
             }
         }
     }
@@ -682,6 +691,8 @@ final class ChatStore {
                 readSignature = signature
             }
         } catch is CancellationError {
+        } catch let failure as APIError where failure.isGated {
+            // The app closed its own gate while the session is checked; the next tick asks again.
         } catch { report(error, source: "load") }
     }
 

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -86,16 +87,41 @@ class ConversationsStore {
     var hasMore by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var onExpired: (() -> Unit)? = null
+    /** False while the app is in the background: the poll waits instead of asking. */
+    var foreground = true
+    /** The list's scroll position, kept while the same filter is on screen. */
+    var listState by mutableStateOf(LazyListState())
+        private set
+
+    /** What a filter last showed, so going back to it draws at once. */
+    private class Page(val items: List<Conversation>, val nextOffset: Int, val hasMore: Boolean)
 
     private var nextOffset = 0
     private var requestId = 0
     private var fetching = false
     private var contextLoaded = false
+    private var shownKey: String? = null
+    private val pages = LinkedHashMap<String, Page>()
 
     val query: String get() = search.trim()
     val filterActive: Boolean get() = team.isNotEmpty() || channel.isNotEmpty()
-    /** Changing any of these restarts the list from the first page. */
-    val filterKey: String get() = "${status.name}|$folder|$team|$channel|$query"
+    /** Changing any of these shows another list. */
+    val filterKey: String get() = "$scopeKey|$query"
+    /** The filter without the search text. */
+    private val scopeKey: String get() = "${status.name}|$folder|$team|$channel"
+
+    /** Open and resolved are two inboxes: each starts on its whole list. */
+    fun show(next: ConversationStatus) {
+        if (next == status) return
+        folder = Folder.ALL
+        status = next
+    }
+
+    private fun remember(key: String, page: Page) {
+        pages.remove(key)
+        pages[key] = page
+        while (pages.size > REMEMBERED_FILTERS) pages.remove(pages.keys.first())
+    }
 
     fun clearFilters() { search = ""; folder = Folder.ALL; team = ""; channel = "" }
 
@@ -107,7 +133,24 @@ class ConversationsStore {
 
     /** Runs for as long as the screen is on with this filter key. */
     suspend fun start(server: String, session: Session, scope: kotlinx.coroutines.CoroutineScope) {
-        items = emptyList(); loaded = false; hasMore = false; error = null; nextOffset = 0; requestId += 1
+        requestId += 1
+        val key = filterKey
+        if (key != shownKey) {
+            val sameScope = shownKey?.startsWith("$scopeKey|") == true
+            shownKey = key
+            error = null
+            listState = LazyListState()
+            val page = pages[key]
+            if (page != null) {
+                // Seen before: its rows are back at once and refresh behind.
+                items = page.items; nextOffset = page.nextOffset; hasMore = page.hasMore; loaded = true
+            } else if (sameScope && loaded) {
+                // Only the search text changed: the rows stay until the answer replaces them.
+                nextOffset = 0; hasMore = false
+            } else {
+                items = emptyList(); loaded = false; hasMore = false; nextOffset = 0
+            }
+        }
         // Teams and availability are not needed to draw the list, so they load beside it.
         if (!contextLoaded) scope.launch { loadContext(server, session) }
         // Debounce typing: a search key change waits before hitting the server.
@@ -115,7 +158,7 @@ class ConversationsStore {
         load(server, session, reset = true)
         while (true) {
             delay(8_000)
-            load(server, session)
+            if (foreground) load(server, session)
         }
     }
 
@@ -133,6 +176,7 @@ class ConversationsStore {
         if (fetching && !reset) return
         requestId += 1
         val id = requestId
+        val key = filterKey
         fetching = true
         if (append) loadingMore = true
         try {
@@ -151,17 +195,19 @@ class ConversationsStore {
                     if (exhausted) break
                 }
             }
-            if (id != requestId) return
+            // An answer for a filter the person has since left is not shown.
+            if (id != requestId || key != filterKey) return
             nextOffset = offset + rows.size
             items = InboxRules.mergePages(if (append) items else emptyList(), rows)
             hasMore = !exhausted
             error = null
+            if (query.isEmpty()) remember(key, Page(items, nextOffset, hasMore))
             runCatching { PortalApi.inboxSummary(server, session) }.getOrNull()?.let { if (id == requestId) summary = it }
         } catch (error: CancellationException) {
             throw error
         } catch (failure: ApiException) {
             if (id != requestId) return
-            if (failure.isUnauthorized) onExpired?.invoke() else error = failure.message
+            if (failure.isUnauthorized) onExpired?.invoke() else if (!failure.isGated) error = failure.message
         } catch (failure: Exception) {
             if (id != requestId) return
             error = Strings.current.list.loadFailed
@@ -182,7 +228,10 @@ class ConversationsStore {
         }
     }
 
-    companion object { const val PAGE = 40 }
+    companion object {
+        const val PAGE = 40
+        const val REMEMBERED_FILTERS = 8
+    }
 }
 
 /** The inbox: open and resolved cases, folders, search, team and channel filters. */
@@ -199,7 +248,7 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
         store.onExpired = { model.expireSession() }
         store.start(server, session, scope)
     }
-    LaunchedEffect(foreground) { if (foreground) store.load(server, session, reset = true) }
+    LaunchedEffect(foreground) { store.foreground = foreground; if (foreground && store.loaded) store.load(server, session, reset = true) }
     LaunchedEffect(model.inboxPath.size) { if (model.inboxPath.isEmpty() && store.loaded) store.load(server, session, reset = true) }
 
     Column(Modifier.fillMaxSize().background(palette.surface).statusBarsPadding()) {
@@ -221,8 +270,8 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SearchField(store.search, s.inbox.search, { store.search = it })
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.canvas).padding(3.dp)) {
-                Segment("${s.inbox.open} ${store.summary?.open ?: ""}".trim(), store.status == ConversationStatus.OPEN, Modifier.weight(1f)) { store.status = ConversationStatus.OPEN; store.folder = ConversationsStore.Folder.ALL }
-                Segment("${s.inbox.resolved} ${store.summary?.resolved ?: ""}".trim(), store.status == ConversationStatus.RESOLVED, Modifier.weight(1f)) { store.status = ConversationStatus.RESOLVED; store.folder = ConversationsStore.Folder.ALL }
+                Segment("${s.inbox.open} ${store.summary?.open ?: ""}".trim(), store.status == ConversationStatus.OPEN, Modifier.weight(1f)) { store.show(ConversationStatus.OPEN) }
+                Segment("${s.inbox.resolved} ${store.summary?.resolved ?: ""}".trim(), store.status == ConversationStatus.RESOLVED, Modifier.weight(1f)) { store.show(ConversationStatus.RESOLVED) }
             }
             if (store.status == ConversationStatus.OPEN) {
                 val folders = if (session.userId == null) listOf(ConversationsStore.Folder.ALL, ConversationsStore.Folder.UNREAD, ConversationsStore.Folder.AI)
@@ -254,7 +303,7 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
             InboxSkeleton(s.inbox.loading)
         } else {
             val filtered = store.query.isNotEmpty() || store.filterActive || store.folder != ConversationsStore.Folder.ALL
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), state = store.listState) {
                 if (store.items.isEmpty()) {
                     item {
                         Column(Modifier.fillMaxWidth().padding(36.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
