@@ -66,4 +66,16 @@ final class ThreadCacheTests: XCTestCase {
         ThreadCache.clear()
         XCTAssertNil(ThreadCache.load("newest"))
     }
+
+    func testDraftsOnDiskKeepTextOnlyAndTolerateABrokenFile() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "drafts-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertEqual(ComposerDrafts.read(file), [])
+        ComposerDrafts.write([.init(key: "a", text: "hello"), .init(key: "b", text: "")], to: file)
+        XCTAssertEqual(ComposerDrafts.read(file), [.init(key: "a", text: "hello")])
+        try Data("not json".utf8).write(to: file)
+        XCTAssertEqual(ComposerDrafts.read(file), [])
+        ComposerDrafts.write([], to: file)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
 }
