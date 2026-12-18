@@ -6,17 +6,28 @@ import Foundation
 /// close itself between polling ticks, instead of offering a reply the server
 /// is about to refuse.
 enum InboxRules {
-    static func isSocialChannel(_ channel: String) -> Bool { channel == "instagram" || channel == "messenger" }
+    /// The channels whose reply window the server decides conversation by conversation.
+    static func isSocialChannel(_ channel: String) -> Bool { channel == "instagram" || channel == "messenger" || channel == "telegram" }
     static func isWhatsApp(_ channel: String) -> Bool { channel == "whatsapp" || channel == "whatsapp_cloud" }
+    /// The channels the inbox list and a team can be narrowed to. Phone calls
+    /// show in the list but the server does not filter by them.
+    static let inboxChannels = ["whatsapp", "whatsapp_cloud", "instagram", "messenger", "telegram", "widget"]
+    /// A phone call is spoken: a written reply would be stored and reach nobody.
+    static func acceptsWrittenReplies(_ channel: String) -> Bool { channel != "phone" }
 
+    /// Open as the server said, until the deadline it gave. A channel with no
+    /// deadline (Telegram) stays open for as long as the server says so.
     private static func windowIsOpen(_ open: Bool?, _ until: String?, now: Date) -> Bool {
-        guard open == true, let until = ISODate.parse(until) else { return false }
-        return until > now
+        guard open == true else { return false }
+        guard let until, !until.isEmpty else { return true }
+        guard let deadline = ISODate.parse(until) else { return false }
+        return deadline > now
     }
 
     static func isReplyWindowClosed(_ c: ConversationDetail, now: Date = Date()) -> Bool {
         if isSocialChannel(c.channel) {
-            if let reason = c.replyBlockReason, !reason.isEmpty { return true }
+            // A closed automated window is not a block while the human one is open.
+            if let reason = c.replyBlockReason, !reason.isEmpty, reason != "reply_window_closed" { return true }
             return !windowIsOpen(c.humanReplyWindowOpen, c.humanReplyWindowUntil, now: now)
                 && !windowIsOpen(c.replyWindowOpen, c.replyWindowUntil, now: now)
         }
@@ -27,7 +38,7 @@ enum InboxRules {
     }
 
     static func canReply(_ c: ConversationDetail, now: Date = Date()) -> Bool {
-        c.status != .resolved && c.mode == .human && !isReplyWindowClosed(c, now: now)
+        c.status != .resolved && c.mode == .human && acceptsWrittenReplies(c.channel) && !isReplyWindowClosed(c, now: now)
     }
 
     static func capabilities(_ c: ConversationDetail) -> ChannelCapabilities {
@@ -50,6 +61,48 @@ enum InboxRules {
         isSocialChannel(c.channel) && !isReplyWindowClosed(c, now: now)
             && !windowIsOpen(c.replyWindowOpen, c.replyWindowUntil, now: now)
     }
+
+    /// The deadline of the pause a reply from the phone started, while a person still holds the conversation.
+    static func phonePauseDeadline(_ c: ConversationDetail) -> Date? {
+        guard c.mode == .human, c.status != .resolved else { return nil }
+        return ISODate.parse(c.phonePauseUntil)
+    }
+
+    /// `ad` unless the channel said it was a post; nil when the conversation did not start from either.
+    enum AcquisitionSource { case ad, post }
+
+    static func acquisitionSource(_ acquisition: Acquisition?) -> AcquisitionSource? {
+        guard let type = acquisition?.sourceType, !type.isEmpty else { return nil }
+        return type == "post" ? .post : .ad
+    }
+
+    /// What the ad said, or where it lives when it carried no headline.
+    static func acquisitionDetail(_ acquisition: Acquisition?) -> String? {
+        [acquisition?.headline, acquisition?.sourceUrl].compactMap { $0 }.first { !$0.isEmpty }
+    }
+
+    /// A copy-code button carries the code as its text, which is not what the customer read on it.
+    static func buttonLabel(_ button: MessageButton, copyCode: String) -> String {
+        button.type == "COPY_CODE" ? copyCode : button.text
+    }
+
+    static func buttonSymbol(_ button: MessageButton) -> String? {
+        switch button.type {
+        case "QUICK_REPLY": return "arrowshape.turn.up.left"
+        case "URL": return "arrow.up.right.square"
+        case "PHONE_NUMBER": return "phone"
+        case "COPY_CODE": return "doc.on.doc"
+        default: return nil
+        }
+    }
+
+    /// `m:ss`, the way a call log reads.
+    static func callDuration(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    static func callCost(_ usd: Double) -> String { String(format: "$%.3f", locale: Locale(identifier: "en_US_POSIX"), usd) }
 
     struct Delivery { let label: String; let symbol: String }
 

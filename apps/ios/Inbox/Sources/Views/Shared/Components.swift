@@ -211,6 +211,39 @@ struct FormTextField: View {
     }
 }
 
+/// Copies a value and confirms in place: the icon turns into a checkmark for a
+/// moment, with a light tap, instead of an alert the person has to dismiss.
+struct CopyButton: View {
+    let value: String
+    let label: String
+    @Environment(\.accent) private var accent
+    @State private var copied = false
+    /// Counts the taps, so copying again restarts the confirmation.
+    @State private var copies = 0
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = value
+            copied = true
+            copies += 1
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(copied ? Theme.resolvedGreen : accent.color)
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.impact(weight: .light), trigger: copies)
+        .accessibilityLabel(copied ? ContactsStrings.current.copied : label)
+        .task(id: copies) {
+            guard copies > 0 else { return }
+            try? await Task.sleep(for: .milliseconds(1500))
+            if !Task.isCancelled { copied = false }
+        }
+    }
+}
+
 /// A rounded chip, filled with the brand tint when selected.
 struct Pill: View {
     let label: String

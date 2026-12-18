@@ -99,12 +99,58 @@ struct Message: Codable, Equatable, Identifiable {
     var reaction: String?
     var incomingReaction: String?
     var quotedMessageId: String?
+    /// The buttons a template message carried, shown under the bubble and never tappable.
+    var buttons: [MessageButton]?
     var createdAt: String
     var attachments: [Attachment]
 
     var isActivity: Bool { kind == "activity" }
     var isOutgoing: Bool { role == "assistant" }
     var isAI: Bool { isOutgoing && senderType == "ai" }
+}
+
+/// One button of a sent template, as the customer saw it.
+struct MessageButton: Codable, Hashable {
+    var type: String
+    var text: String
+
+    init(type: String, text: String) { self.type = type; self.text = text }
+
+    /// Stored as loose JSON, so a missing key must not cost the whole thread.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        type = (try? container.decodeIfPresent(String.self, forKey: .type)) ?? ""
+        text = (try? container.decodeIfPresent(String.self, forKey: .text)) ?? ""
+    }
+}
+
+/// The ad or post a conversation started from, as the channel reported it.
+struct Acquisition: Codable, Hashable {
+    var sourceType: String?
+    var sourceUrl: String?
+    var headline: String?
+
+    init(sourceType: String? = nil, sourceUrl: String? = nil, headline: String? = nil) {
+        self.sourceType = sourceType; self.sourceUrl = sourceUrl; self.headline = headline
+    }
+
+    /// A free-form object on the server: only the keys shown are read, each one leniently.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sourceType = try? container.decodeIfPresent(String.self, forKey: .sourceType)
+        sourceUrl = try? container.decodeIfPresent(String.self, forKey: .sourceUrl)
+        headline = try? container.decodeIfPresent(String.self, forKey: .headline)
+    }
+}
+
+/// The facts of a phone call; its transcript is the conversation's messages.
+struct PhoneCall: Codable, Equatable {
+    var caller: String?
+    var startedAt: String?
+    var endedAt: String?
+    var durationSeconds: Double?
+    var costUsd: Double?
+    var summary: String?
 }
 
 struct Conversation: Codable, Hashable, Identifiable {
@@ -140,6 +186,11 @@ struct Conversation: Codable, Hashable, Identifiable {
     var firstReplyAt: String?
     var takenOverAt: String?
     var waitingSince: String?
+    /// Set while a reply sent from the phone keeps the AI paused.
+    var phonePauseUntil: String?
+    /// Which of the client's accounts on this channel, when it has several.
+    var accountLabel: String?
+    var acquisition: Acquisition?
     var createdAt: String
     var updatedAt: String
 }
@@ -176,6 +227,10 @@ struct ConversationDetail: Codable, Equatable, Identifiable {
     var firstReplyAt: String?
     var takenOverAt: String?
     var waitingSince: String?
+    var phonePauseUntil: String?
+    var accountLabel: String?
+    var acquisition: Acquisition?
+    var phoneCall: PhoneCall?
     var createdAt: String
     var updatedAt: String
     var messages: [Message]
@@ -189,7 +244,8 @@ struct ConversationDetail: Codable, Equatable, Identifiable {
             replyWindowUntil: replyWindowUntil, replyWindowOpen: replyWindowOpen, humanReplyWindowOpen: humanReplyWindowOpen,
             humanReplyWindowUntil: humanReplyWindowUntil, replyBlockReason: replyBlockReason, socialChannelId: socialChannelId,
             channelCapabilities: channelCapabilities, lastInboundAt: lastInboundAt, resolvedAt: resolvedAt, archivedAt: archivedAt, firstReplyAt: firstReplyAt,
-            takenOverAt: takenOverAt, waitingSince: waitingSince, createdAt: createdAt, updatedAt: updatedAt
+            takenOverAt: takenOverAt, waitingSince: waitingSince, phonePauseUntil: phonePauseUntil, accountLabel: accountLabel,
+            acquisition: acquisition, createdAt: createdAt, updatedAt: updatedAt
         )
     }
 
@@ -205,7 +261,8 @@ struct ConversationDetail: Codable, Equatable, Identifiable {
         socialChannelId = conversation.socialChannelId; channelCapabilities = conversation.channelCapabilities
         lastInboundAt = conversation.lastInboundAt; resolvedAt = conversation.resolvedAt; archivedAt = conversation.archivedAt
         firstReplyAt = conversation.firstReplyAt
-        takenOverAt = conversation.takenOverAt; waitingSince = conversation.waitingSince; createdAt = conversation.createdAt
+        takenOverAt = conversation.takenOverAt; waitingSince = conversation.waitingSince; phonePauseUntil = conversation.phonePauseUntil
+        accountLabel = conversation.accountLabel; acquisition = conversation.acquisition; createdAt = conversation.createdAt
         updatedAt = conversation.updatedAt; messages = []
     }
 }
@@ -280,6 +337,33 @@ struct PortalReport: Codable, Equatable {
     var byDay: [ReportDay]
     var byChannel: [ReportChannel]
     var byAgent: [ReportAgent]
+}
+
+/// One conversation in the reports list: its state, who handled it, timing and counts. No message content.
+struct ConversationReportRow: Codable, Equatable, Identifiable {
+    var id: String
+    var createdAt: String
+    var status: String
+    var archivedAt: String?
+    var mode: String
+    var channel: String
+    var contactName: String?
+    var contactPhone: String?
+    var assigneeName: String?
+    var teamName: String?
+    var firstReplyS: Double?
+    var resolutionS: Double?
+    var inbound: Int
+    var aiReplies: Int
+    var humanReplies: Int
+    var lastMessageAt: String?
+    var acquisition: Acquisition?
+}
+
+/// One page of the reports list, with how many conversations match in all.
+struct ConversationReportPage: Codable, Equatable {
+    var items: [ConversationReportRow]
+    var total: Int
 }
 
 struct PortalChannel: Codable, Equatable, Identifiable {

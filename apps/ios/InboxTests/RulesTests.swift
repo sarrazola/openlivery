@@ -27,6 +27,16 @@ final class RulesTests: XCTestCase {
         XCTAssertEqual(Conversations.initial(""), "?")
     }
 
+    func testPhoneIsCopiedInInternationalFormWhateverItsGrouping() {
+        XCTAssertEqual(DialCodes.international("+57 315 883 2190"), "+573158832190")
+        XCTAssertEqual(DialCodes.international("573158832190"), "+573158832190")
+        XCTAssertEqual(DialCodes.international(" +57-315-883-2190 "), "+573158832190")
+        XCTAssertEqual(DialCodes.international("+1 (415) 555 0100"), "+14155550100")
+        XCTAssertNil(DialCodes.international(nil))
+        XCTAssertNil(DialCodes.international(""))
+        XCTAssertNil(DialCodes.international(" – "))
+    }
+
     func testNotificationTargetRequiresMatchingClient() {
         XCTAssertEqual(NotificationTarget.conversationId(in: ["conversation_id": "c1"], clientId: "k1"), "c1")
         XCTAssertEqual(NotificationTarget.conversationId(in: ["conversation_id": "c1", "client_id": "k1"], clientId: "k1"), "c1")

@@ -319,7 +319,7 @@ struct ConversationsView: View {
         let s = Strings.current.inbox
         return SheetScaffold(title: s.filters, onClose: { sheet = nil }) {
             Text(s.allChannels).font(.subheadline).foregroundStyle(accent.palette.muted).padding(.top, 4)
-            ForEach(["", "whatsapp", "whatsapp_cloud", "instagram", "messenger", "widget"], id: \.self) { value in
+            ForEach([""] + InboxRules.inboxChannels, id: \.self) { value in
                 ActionRow(label: value.isEmpty ? s.allChannels : Conversations.channelName(value), selected: store.channel == value) { store.channel = value }
             }
             Text(s.teams).font(.subheadline).foregroundStyle(accent.palette.muted).padding(.top, 12)
@@ -437,7 +437,7 @@ struct ConversationRow: View {
                     Text((archived ? s.archive.badge : item.status == .resolved ? s.inbox.resolved : owner) + (item.teamName.map { " · \($0)" } ?? ""))
                         .font(.caption2).foregroundStyle(accent.palette.muted).lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(Conversations.channelLabel(item.channel)).font(.system(size: 10)).foregroundStyle(accent.palette.muted)
+                    Text(Conversations.channelLine(item.channel, account: item.accountLabel)).font(.system(size: 10)).foregroundStyle(accent.palette.muted).lineLimit(1)
                 }
                 .padding(.top, 3)
             }

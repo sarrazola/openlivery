@@ -194,16 +194,51 @@ enum PortalAPI {
         var to: String
         var tzOffset: Int
         var channel: String?
+        var assigneeId: String?
         var teamId: String?
     }
 
     static func report(_ server: String, _ session: Session, _ filters: ReportFilters) async throws -> PortalReport {
         var items = [URLQueryItem(name: "from", value: filters.from), URLQueryItem(name: "to", value: filters.to), URLQueryItem(name: "tz_offset", value: String(filters.tzOffset))]
         if let channel = filters.channel, !channel.isEmpty { items.append(URLQueryItem(name: "channel", value: channel)) }
+        if let assignee = filters.assigneeId, !assignee.isEmpty { items.append(URLQueryItem(name: "assignee_id", value: assignee)) }
         if let team = filters.teamId, !team.isEmpty { items.append(URLQueryItem(name: "team_id", value: team)) }
         var components = URLComponents()
         components.queryItems = items
         return try await client.request(server, portal(session, "/reports?\(components.percentEncodedQuery ?? "")"), token: session.token)
+    }
+
+    /// The conversations that started in a range of local days, narrowed the way the reports list is.
+    struct ReportConversationFilters: Equatable {
+        var from: String
+        var to: String
+        /// An IANA zone name: this route groups days by zone, not by offset.
+        var timeZone: String
+        var status = ""
+        var mode = ""
+        var channel = ""
+        var assigneeId = ""
+        var teamId = ""
+        var search = ""
+        var limit = 50
+        var offset = 0
+    }
+
+    /// Newest first, the order the list opens in; empty filters are left out.
+    static func reportConversationsQuery(_ filters: ReportConversationFilters) -> String {
+        var items = [URLQueryItem(name: "from", value: filters.from), URLQueryItem(name: "to", value: filters.to), URLQueryItem(name: "tz", value: filters.timeZone)]
+        let optional = [("status", filters.status), ("mode", filters.mode), ("channel", filters.channel), ("assignee_id", filters.assigneeId),
+                        ("team_id", filters.teamId), ("q", filters.search.trimmingCharacters(in: .whitespacesAndNewlines))]
+        for (name, value) in optional where !value.isEmpty { items.append(URLQueryItem(name: name, value: value)) }
+        items += [URLQueryItem(name: "sort", value: "created_at"), URLQueryItem(name: "order", value: "desc"),
+                  URLQueryItem(name: "limit", value: String(min(200, max(1, filters.limit)))), URLQueryItem(name: "offset", value: String(max(0, filters.offset)))]
+        var components = URLComponents()
+        components.queryItems = items
+        return "?\(components.percentEncodedQuery ?? "")"
+    }
+
+    static func reportConversations(_ server: String, _ session: Session, _ filters: ReportConversationFilters) async throws -> ConversationReportPage {
+        try await client.request(server, portal(session, "/reports/conversations\(reportConversationsQuery(filters))"), token: session.token)
     }
 
     static func setAvailability(_ server: String, _ session: Session, _ availability: Availability) async throws -> PortalMember {
@@ -223,9 +258,19 @@ enum PortalAPI {
         try await client.request(server, portal(session, "/canned-responses"), token: session.token)
     }
 
-    static func contacts(_ server: String, _ session: Session, search: String?, limit: Int, offset: Int) async throws -> [Contact] {
-        let query = conversationQuery(ConversationFilters(search: search, limit: limit, offset: offset))
-        return try await client.request(server, portal(session, "/contacts\(query)"), token: session.token)
+    /// One page of the directory, narrowed by a search, by one tag, or by both.
+    static func contactsQuery(search: String?, tag: String?, limit: Int, offset: Int) -> String {
+        var items: [URLQueryItem] = []
+        if let search = search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty { items.append(URLQueryItem(name: "search", value: search)) }
+        if let tag, !tag.isEmpty { items.append(URLQueryItem(name: "tag", value: tag)) }
+        items += [URLQueryItem(name: "limit", value: String(min(200, max(1, limit)))), URLQueryItem(name: "offset", value: String(max(0, offset)))]
+        var components = URLComponents()
+        components.queryItems = items
+        return "?\(components.percentEncodedQuery ?? "")"
+    }
+
+    static func contacts(_ server: String, _ session: Session, search: String?, tag: String? = nil, limit: Int, offset: Int) async throws -> [Contact] {
+        try await client.request(server, portal(session, "/contacts\(contactsQuery(search: search, tag: tag, limit: limit, offset: offset))"), token: session.token)
     }
 
     static func contact(_ server: String, _ session: Session, id: String) async throws -> Contact {
@@ -265,8 +310,12 @@ enum PortalAPI {
         try await client.request(server, portal(session, "/contact-fields"), token: session.token)
     }
 
-    static func contactConversations(_ server: String, _ session: Session, id: String) async throws -> [Conversation] {
-        try await client.request(server, portal(session, "/contacts/\(enc(id))/conversations"), token: session.token)
+    /// A contact's cases, newest first; `range` keeps those opened between two days, both included.
+    static func contactConversations(_ server: String, _ session: Session, id: String, range: HistoryRange.Days? = nil) async throws -> [Conversation] {
+        var components = URLComponents()
+        if let range { components.queryItems = [URLQueryItem(name: "since", value: range.since), URLQueryItem(name: "until", value: range.until)] }
+        let query = components.percentEncodedQuery.map { "?\($0)" } ?? ""
+        return try await client.request(server, portal(session, "/contacts/\(enc(id))/conversations\(query)"), token: session.token)
     }
 
     static func startConversation(_ server: String, _ session: Session, contactId: String, _ payload: ConversationStart) async throws -> ConversationDetail {

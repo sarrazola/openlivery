@@ -10,6 +10,10 @@ struct WorkspaceStrings {
     let days7, days30, days90, custom, from, to, localTime, seconds, minutes, hours, noData, noActivity, allTeams, allChannels, web: String
     let started, resolved, openNow, agentsOnline, inbound, humanReplies, aiReplies, activeContacts, firstReply, resolutionTime: String
     let daily, channelActivity, teamActivity, replies, assigned, currentHint, averageHint: String
+    let tabSummary, tabConversations, allAgents, today, searchConversations, anyStatus, statusOpen, statusResolved: String
+    let handledBy, handledByAny, handledByAI, handledByPerson, assignee, anyone, noMatches, noMatchesHint, unknownContact: String
+    let rowFirstReply, rowResolution, rowReceived, rowAIReplies, rowHumanReplies, rowLastMessage, sourceAd, sourcePost: String
+    let shownOf, loadMore, openFailed: String
 
     static var current: WorkspaceStrings { AppLocale.pick(en, es) }
 
@@ -23,7 +27,14 @@ struct WorkspaceStrings {
         started: "Started", resolved: "Resolved", openNow: "Open now", agentsOnline: "People online", inbound: "Customer messages", humanReplies: "Team replies", aiReplies: "Assistant replies", activeContacts: "Active contacts", firstReply: "Average first reply", resolutionTime: "Average resolution time",
         daily: "Daily activity", channelActivity: "Started by channel", teamActivity: "Operator activity", replies: "Replies", assigned: "Assigned",
         currentHint: "Open now follows the selected filters. People online covers the whole workspace. Both are current totals; other figures cover the selected period.",
-        averageHint: "Response and resolution times are averages. No data means no qualifying cases in the period."
+        averageHint: "Response and resolution times are averages. No data means no qualifying cases in the period.",
+        tabSummary: "Summary", tabConversations: "Conversations", allAgents: "All agents", today: "Today", searchConversations: "Search by contact or phone",
+        anyStatus: "Any status", statusOpen: "Open", statusResolved: "Resolved",
+        handledBy: "Handled by", handledByAny: "AI or person", handledByAI: "AI", handledByPerson: "Person", assignee: "Assignee", anyone: "Anyone",
+        noMatches: "No conversations match these filters", noMatchesHint: "Widen the range or clear a filter.", unknownContact: "Unknown",
+        rowFirstReply: "First reply", rowResolution: "Resolution", rowReceived: "Received", rowAIReplies: "AI replies", rowHumanReplies: "Human replies", rowLastMessage: "Last message",
+        sourceAd: "Ad", sourcePost: "Post",
+        shownOf: "{from}–{to} of {total}", loadMore: "Load more", openFailed: "Could not open this conversation"
     )
 
     static let es = WorkspaceStrings(
@@ -36,6 +47,13 @@ struct WorkspaceStrings {
         started: "Iniciadas", resolved: "Resueltas", openNow: "Abiertas ahora", agentsOnline: "Personas en línea", inbound: "Mensajes de clientes", humanReplies: "Respuestas del equipo", aiReplies: "Respuestas del asistente", activeContacts: "Contactos activos", firstReply: "Primera respuesta promedio", resolutionTime: "Resolución promedio",
         daily: "Actividad diaria", channelActivity: "Iniciadas por canal", teamActivity: "Actividad por persona", replies: "Respuestas", assigned: "Asignadas",
         currentHint: "Abiertas ahora respeta los filtros. Personas en línea incluye todo el equipo. Ambas son cifras actuales; las demás corresponden al período seleccionado.",
-        averageHint: "Los tiempos de respuesta y resolución son promedios. Sin datos significa que no hay casos aplicables en el período."
+        averageHint: "Los tiempos de respuesta y resolución son promedios. Sin datos significa que no hay casos aplicables en el período.",
+        tabSummary: "Resumen", tabConversations: "Conversaciones", allAgents: "Todos los agentes", today: "Hoy", searchConversations: "Buscar por contacto o teléfono",
+        anyStatus: "Cualquier estado", statusOpen: "Abierta", statusResolved: "Resuelta",
+        handledBy: "Atendida por", handledByAny: "IA o persona", handledByAI: "IA", handledByPerson: "Persona", assignee: "Asignado", anyone: "Cualquiera",
+        noMatches: "Ninguna conversación coincide con estos filtros", noMatchesHint: "Amplía el rango o quita un filtro.", unknownContact: "Desconocido",
+        rowFirstReply: "Primera respuesta", rowResolution: "Resolución", rowReceived: "Recibidos", rowAIReplies: "Respuestas IA", rowHumanReplies: "Respuestas humanas", rowLastMessage: "Último mensaje",
+        sourceAd: "Anuncio", sourcePost: "Publicación",
+        shownOf: "{from}–{to} de {total}", loadMore: "Cargar más", openFailed: "No se pudo abrir esta conversación"
     )
 }

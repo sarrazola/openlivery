@@ -34,6 +34,19 @@ struct ContactsView: View {
                 }
                 .padding(18)
                 SearchField(text: $store.search, placeholder: s.search).padding(.horizontal, 20).padding(.bottom, 12)
+                if !store.tags.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            Pill(label: s.allTags, selected: store.tag.isEmpty) { store.tag = "" }
+                            ForEach(store.tags) { tag in
+                                // The chosen tag turns itself off, the way the web's chips do.
+                                TagChip(tag: tag, selected: store.tag == tag.id) { store.tag = store.tag == tag.id ? "" : tag.id }
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    .padding(.bottom, 12)
+                }
                 if let error = store.error {
                     ErrorNotice(message: error, retryLabel: s.retry, retry: { Task { await store.load(server, session) } }).padding(.horizontal, 16).padding(.bottom, 8)
                 }
@@ -45,8 +58,8 @@ struct ContactsView: View {
                     } else if store.items.isEmpty {
                         VStack(spacing: 14) {
                             Image(systemName: "person.2").font(.system(size: 46)).foregroundStyle(accent.palette.subtle)
-                            Text(store.query.isEmpty ? s.empty : s.noMatches).font(.title3.weight(.semibold)).foregroundStyle(accent.palette.ink).multilineTextAlignment(.center)
-                            if store.query.isEmpty { Text(s.emptyHint).font(.subheadline).foregroundStyle(accent.palette.muted).multilineTextAlignment(.center) }
+                            Text(store.isFiltered ? s.noMatches : s.empty).font(.title3.weight(.semibold)).foregroundStyle(accent.palette.ink).multilineTextAlignment(.center)
+                            if !store.isFiltered { Text(s.emptyHint).font(.subheadline).foregroundStyle(accent.palette.muted).multilineTextAlignment(.center) }
                         }
                         .frame(maxWidth: .infinity).padding(30)
                         .listRowSeparator(.hidden).listRowBackground(accent.palette.surface)
@@ -82,12 +95,25 @@ struct ContactsView: View {
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .scrollDismissesKeyboard(.immediately)
-                .refreshable { await store.load(server, session) }
+                .refreshable {
+                    await store.loadTags(server, session)
+                    await store.load(server, session)
+                }
             }
             .background(accent.palette.surface)
             .toolbar(.hidden, for: .navigationBar)
             .task { await store.loadFields(server, session) }
-            .task(id: store.query) {
+            .task { await store.loadTags(server, session) }
+            // Tags are created, renamed and counted from the card, so its closing refreshes the chips.
+            .onChange(of: panel) { _, open in
+                guard open == nil else { return }
+                Task {
+                    await store.loadTags(server, session)
+                    // A list narrowed by a tag may have just lost or gained the contact.
+                    if !store.tag.isEmpty { await store.load(server, session) }
+                }
+            }
+            .task(id: store.listKey) {
                 store.onExpired = { model.expireSession() }
                 if !store.query.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
                 guard !Task.isCancelled else { return }
@@ -115,6 +141,10 @@ struct ContactPanel: View {
     let onPanel: (ContactsView.Panel) -> Void
     let onOpen: (Conversation) -> Void
     @Environment(\.accent) private var accent
+    /// The custom history range being picked, before it is applied.
+    @State private var customRange = false
+    @State private var draftFrom = Calendar.current.date(byAdding: .day, value: -29, to: Date()) ?? Date()
+    @State private var draftTo = Date()
 
     var body: some View {
         let s = ContactsStrings.current
@@ -238,8 +268,19 @@ struct ContactPanel: View {
                         Avatar(name: store.name(selected), size: 80, radius: 28, fontSize: 34)
                         Text(store.name(selected)).font(.system(size: 28, weight: .bold)).foregroundStyle(accent.palette.ink).multilineTextAlignment(.center)
                         if selected.isBlocked { BlockedBadge(hard: selected.hardBlocked == true) }
-                        if let phone = selected.phone, !phone.isEmpty { Text(DialCodes.format(phone)).foregroundStyle(accent.palette.muted).textSelection(.enabled) }
-                        if let email = selected.email, !email.isEmpty { Text(email).foregroundStyle(accent.palette.muted).textSelection(.enabled) }
+                        if let phone = selected.phone, !phone.isEmpty {
+                            HStack(spacing: 2) {
+                                Text(DialCodes.format(phone)).foregroundStyle(accent.palette.muted).textSelection(.enabled)
+                                // Copied as it is dialed, not as it is grouped for reading.
+                                if let dialable = DialCodes.international(phone) { CopyButton(value: dialable, label: s.copyPhone) }
+                            }
+                        }
+                        if let email = selected.email?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {
+                            HStack(spacing: 2) {
+                                Text(email).foregroundStyle(accent.palette.muted).textSelection(.enabled)
+                                CopyButton(value: email, label: s.copyEmail)
+                            }
+                        }
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 16)
                     HStack(spacing: 10) {
@@ -287,13 +328,33 @@ struct ContactPanel: View {
                     }
                     Text(s.notes).font(.title3.weight(.semibold)).foregroundStyle(accent.palette.ink).padding(.top, 24).padding(.bottom, 12)
                     Text(selected.notes.isEmpty ? s.noNotes : selected.notes).foregroundStyle(selected.notes.isEmpty ? accent.palette.muted : accent.palette.ink).textSelection(.enabled)
-                    Text(s.history).font(.title3.weight(.semibold)).foregroundStyle(accent.palette.ink).padding(.top, 24).padding(.bottom, 12)
-                    if store.detailLoading {
+                    HStack(spacing: 8) {
+                        Text(s.history).font(.title3.weight(.semibold)).foregroundStyle(accent.palette.ink)
+                        Spacer()
+                        if !store.history.isEmpty || store.historyRange != nil { historyRangeMenu }
+                    }
+                    .padding(.top, 24).padding(.bottom, 12)
+                    if customRange {
+                        HStack(spacing: 10) {
+                            DatePicker(s.historyFrom, selection: $draftFrom, in: ...Date(), displayedComponents: .date).labelsHidden()
+                            Text("–").foregroundStyle(accent.palette.muted)
+                            DatePicker(s.historyTo, selection: $draftTo, in: draftFrom...Date(), displayedComponents: .date).labelsHidden()
+                            Spacer(minLength: 0)
+                            Button(s.historyApply) {
+                                customRange = false
+                                Task { await store.setHistoryRange(HistoryRange.days(from: draftFrom, to: draftTo), server, session) }
+                            }
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(accent.color)
+                        }
+                        .tint(accent.color)
+                        .padding(.bottom, 12)
+                    }
+                    if store.detailLoading || store.historyLoading {
                         ProgressView().tint(accent.color)
-                    } else if store.history.isEmpty {
-                        Text(s.noHistory).foregroundStyle(accent.palette.muted)
+                    } else if store.shownHistory.isEmpty {
+                        Text(store.historyRange == nil ? s.noHistory : s.noHistoryInRange).foregroundStyle(accent.palette.muted)
                     } else {
-                        ForEach(store.history) { conversation in
+                        ForEach(store.shownHistory) { conversation in
                             Button { onOpen(conversation) } label: {
                                 VStack(alignment: .leading, spacing: 10) {
                                     HStack {
@@ -324,6 +385,37 @@ struct ContactPanel: View {
         }
     }
 
+    /// Narrows the history to the cases opened in a range of days; the label shows the range while one is on.
+    private var historyRangeMenu: some View {
+        let s = ContactsStrings.current
+        let presets: [(HistoryRange.Preset, String)] = [(.last7, s.historyLast7), (.last30, s.historyLast30), (.thisMonth, s.historyThisMonth), (.lastMonth, s.historyLastMonth)]
+        return Menu {
+            ForEach(presets, id: \.0) { preset, label in
+                Button(label) {
+                    customRange = false
+                    Task { await store.setHistoryRange(HistoryRange.days(preset), server, session) }
+                }
+            }
+            Button(s.historyCustom) { customRange = true }
+            if store.historyRange != nil {
+                Divider()
+                Button(role: .destructive) {
+                    customRange = false
+                    Task { await store.setHistoryRange(nil, server, session) }
+                } label: { Label(s.historyClear, systemImage: "xmark") }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "calendar").font(.system(size: 13))
+                Text(store.historyRange.map(HistoryRange.label) ?? s.historyDates).font(.subheadline.weight(.semibold)).lineLimit(1)
+            }
+            .foregroundStyle(accent.color)
+            .padding(.horizontal, 11).frame(minHeight: 32)
+            .background(store.historyRange == nil ? accent.palette.canvas : accent.tint(), in: Capsule())
+        }
+        .disabled(store.detailLoading)
+    }
+
     private func actionTile(_ label: String, _ symbol: String, disabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 7) {
@@ -338,6 +430,30 @@ struct ContactPanel: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .opacity(disabled ? 0.4 : 1)
+    }
+}
+
+/// A tag as a filter chip: its color, its name and how many contacts carry it.
+struct TagChip: View {
+    let tag: ContactTag
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Circle().fill(Color(hex: tag.color)).frame(width: 8, height: 8)
+                Text(tag.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(String(tag.contactCount)).font(.caption2.weight(.bold))
+            }
+            .foregroundStyle(selected ? accent.color : accent.palette.muted)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 38)
+            .background(selected ? accent.tint() : accent.palette.canvas, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -635,7 +751,15 @@ final class ContactsStore {
     var hasMore = false
     var error: String?
     var selected: Contact?
+    /// Every tag of the client, for the chips that narrow the list, and the one chosen.
+    var tags: [ContactTag] = []
+    var tag = ""
     var history: [Conversation] = []
+    /// The history narrowed to a range of days. The whole one stays in `history`,
+    /// which is what starting a conversation and deleting the contact go by.
+    var historyRange: HistoryRange.Days?
+    var rangedHistory: [Conversation]?
+    var historyLoading = false
     var channels: [PortalChannel] = []
     var detailLoading = false
     var detailError: String?
@@ -647,9 +771,14 @@ final class ContactsStore {
     private static let pageSize = 40
     private var generation = 0
     private var detailGeneration = 0
+    private var historyGeneration = 0
     private var offset = 0
 
     var query: String { search.trimmingCharacters(in: .whitespaces) }
+    /// What the list is narrowed by; a change in either part asks for page one again.
+    var listKey: String { "\(query)|\(tag)" }
+    var isFiltered: Bool { !query.isEmpty || !tag.isEmpty }
+    var shownHistory: [Conversation] { rangedHistory ?? history }
 
     func name(_ contact: Contact) -> String {
         let trimmed = contact.name.trimmingCharacters(in: .whitespaces)
@@ -670,7 +799,7 @@ final class ContactsStore {
         let current = generation
         loadingMore = false
         do {
-            let rows = try await PortalAPI.contacts(server, session, search: query.isEmpty ? nil : query, limit: ContactsStore.pageSize, offset: 0)
+            let rows = try await PortalAPI.contacts(server, session, search: query.isEmpty ? nil : query, tag: tag.isEmpty ? nil : tag, limit: ContactsStore.pageSize, offset: 0)
             guard current == generation else { return }
             items = rows
             offset = rows.count
@@ -690,7 +819,7 @@ final class ContactsStore {
         let current = generation
         defer { if current == generation { loadingMore = false } }
         do {
-            let rows = try await PortalAPI.contacts(server, session, search: query.isEmpty ? nil : query, limit: ContactsStore.pageSize, offset: offset)
+            let rows = try await PortalAPI.contacts(server, session, search: query.isEmpty ? nil : query, tag: tag.isEmpty ? nil : tag, limit: ContactsStore.pageSize, offset: offset)
             guard current == generation else { return }
             var seen = Set(items.map(\.id))
             for row in rows where !seen.contains(row.id) { items.append(row); seen.insert(row.id) }
@@ -703,9 +832,48 @@ final class ContactsStore {
         }
     }
 
+    /// The chips are an extra: the list works without them.
+    func loadTags(_ server: String, _ session: Session) async {
+        guard let rows = try? await PortalAPI.tags(server, session) else { return }
+        tags = rows
+        // A tag deleted meanwhile would leave the list narrowed by nothing visible.
+        if !tag.isEmpty, !rows.contains(where: { $0.id == tag }) { tag = "" }
+    }
+
+    /// Keeps the cases opened in a range of days; nil shows the whole history again.
+    func setHistoryRange(_ range: HistoryRange.Days?, _ server: String, _ session: Session) async {
+        guard let contact = selected else { return }
+        historyGeneration += 1
+        let current = historyGeneration
+        historyRange = range
+        guard let range else {
+            rangedHistory = nil
+            historyLoading = false
+            return
+        }
+        historyLoading = true
+        detailError = nil
+        defer { if current == historyGeneration { historyLoading = false } }
+        do {
+            let rows = try await PortalAPI.contactConversations(server, session, id: contact.id, range: range)
+            guard current == historyGeneration else { return }
+            rangedHistory = rows
+        } catch {
+            guard current == historyGeneration else { return }
+            historyRange = nil
+            rangedHistory = nil
+            detailError = message(error, ContactsStrings.current.loadFailed)
+        }
+    }
+
     func open(_ contact: Contact, _ server: String, _ session: Session) async {
         selected = contact
         history = []
+        // A range belongs to the card it was picked on.
+        historyGeneration += 1
+        historyRange = nil
+        rangedHistory = nil
+        historyLoading = false
         channels = []
         detailLoading = true
         detailError = nil

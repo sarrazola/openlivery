@@ -19,6 +19,8 @@ struct Strings {
         let done, retry, loadingMore, loadMore, noResults, noResultsBody, clearFilters, account, online, away: String
         let availabilityHint, aiHandling, assignedTo, legacyHuman, signOutTitle, cancel, signOut: String
         let reconnectTitle, reconnectBody, sessionExpired, notificationUnavailable, contacts, connectionError, loading: String
+        /// The tab bar has room for one short word; the screen keeps the full title.
+        let tabTitle: String
     }
     struct Archive {
         let title, open, back, empty, archiveAll, archiveAllTitle, archiveAllCopy, deleteAll, deleteAllTitle, deleteAllCopy: String
@@ -40,7 +42,7 @@ struct Strings {
         let imageUnavailable, generic, image, play, pause: String
     }
     struct Channels {
-        let whatsapp, instagram, messenger, widget, playground: String
+        let whatsapp, instagram, messenger, telegram, widget, phone, playground: String
     }
     struct When {
         let today, yesterday: String
@@ -104,14 +106,14 @@ struct Strings {
             sessionExpired: "Your session expired. Sign in again.",
             notificationUnavailable: "This conversation is no longer available.",
             contacts: "Contacts",
-            connectionError: "Could not refresh. Showing the last loaded conversations.", loading: "Loading"
+            connectionError: "Could not refresh. Showing the last loaded conversations.", loading: "Loading", tabTitle: "Inbox"
         ),
         archive: Archive(
             title: "Archived", open: "Archived conversations", back: "Back to inbox", empty: "No archived conversations",
             archiveAll: "Archive all resolved", archiveAllTitle: "Archive every resolved conversation?",
             archiveAllCopy: "{count} conversations leave this inbox and move to Archived, where you can restore or delete them. Reports keep counting them.",
             deleteAll: "Delete all archived", deleteAllTitle: "Delete every archived conversation?",
-            deleteAllCopy: "{count} conversations, with all their messages and attachments, are removed from the database.",
+            deleteAllCopy: "Archived conversations to remove: {count}. Their messages and attachments are removed from the database with them.",
             archive: "Archive", restore: "Restore", delete: "Delete", badge: "Archived", locked: "This conversation is archived.",
             deleteTitle: "Delete the conversation with {title}?",
             deleteCopy: "The conversation, its messages and attachments are removed from the database.",
@@ -143,7 +145,7 @@ struct Strings {
             imageUnavailable: "Image unavailable", generic: "Attachment", image: "Attached image",
             play: "Play voice note", pause: "Pause voice note"
         ),
-        channels: Channels(whatsapp: "WhatsApp", instagram: "Instagram", messenger: "Facebook Messenger", widget: "Web chat", playground: "Playground"),
+        channels: Channels(whatsapp: "WhatsApp", instagram: "Instagram", messenger: "Facebook Messenger", telegram: "Telegram", widget: "Web chat", phone: "Phone calls", playground: "Playground"),
         when: When(today: "Today", yesterday: "Yesterday"),
         errors: Errors(
             unreachable: "Could not reach that server. Check the address and that you are on the same network.",
@@ -193,14 +195,14 @@ struct Strings {
             sessionExpired: "Tu sesión venció. Vuelve a entrar.",
             notificationUnavailable: "Esta conversación ya no está disponible.",
             contacts: "Contactos",
-            connectionError: "No pudimos actualizar. Mostramos las últimas conversaciones cargadas.", loading: "Cargando"
+            connectionError: "No pudimos actualizar. Mostramos las últimas conversaciones cargadas.", loading: "Cargando", tabTitle: "Bandeja"
         ),
         archive: Archive(
             title: "Archivadas", open: "Conversaciones archivadas", back: "Volver a la bandeja", empty: "No hay conversaciones archivadas",
             archiveAll: "Archivar todas las resueltas", archiveAllTitle: "¿Archivar todas las conversaciones resueltas?",
             archiveAllCopy: "{count} conversaciones salen de esta bandeja y pasan a Archivadas, donde puedes restaurarlas o eliminarlas. Los reportes las siguen contando.",
             deleteAll: "Eliminar todas las archivadas", deleteAllTitle: "¿Eliminar todas las conversaciones archivadas?",
-            deleteAllCopy: "{count} conversaciones, con todos sus mensajes y adjuntos, se borran de la base de datos.",
+            deleteAllCopy: "Conversaciones archivadas que se borran: {count}. Sus mensajes y adjuntos se borran de la base de datos con ellas.",
             archive: "Archivar", restore: "Restaurar", delete: "Eliminar", badge: "Archivada", locked: "Esta conversación está archivada.",
             deleteTitle: "¿Eliminar la conversación con {title}?",
             deleteCopy: "La conversación, sus mensajes y sus adjuntos se borran de la base de datos.",
@@ -232,7 +234,7 @@ struct Strings {
             imageUnavailable: "La imagen no está disponible", generic: "Adjunto", image: "Imagen adjunta",
             play: "Reproducir la nota de voz", pause: "Pausar la nota de voz"
         ),
-        channels: Channels(whatsapp: "WhatsApp", instagram: "Instagram", messenger: "Facebook Messenger", widget: "Chat web", playground: "Pruebas"),
+        channels: Channels(whatsapp: "WhatsApp", instagram: "Instagram", messenger: "Facebook Messenger", telegram: "Telegram", widget: "Chat web", phone: "Llamadas", playground: "Pruebas"),
         when: When(today: "Hoy", yesterday: "Ayer"),
         errors: Errors(
             unreachable: "No pudimos llegar a ese servidor. Revisa la dirección y que estés en la misma red.",

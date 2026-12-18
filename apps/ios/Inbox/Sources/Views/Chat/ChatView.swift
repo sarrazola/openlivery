@@ -135,7 +135,7 @@ struct ChatView: View {
                         Avatar(name: who, size: 40, radius: 14, fontSize: 18)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(who).font(.headline).foregroundStyle(accent.palette.ink).lineLimit(1)
-                            Text("\(Conversations.channelLabel(detail.channel)) · \(archived ? a.badge : resolved ? c.resolved : detail.mode == .ai ? c.agent : detail.assigneeName ?? c.unassigned)")
+                            Text("\(Conversations.channelLine(detail.channel, account: detail.accountLabel)) · \(archived ? a.badge : resolved ? c.resolved : detail.mode == .ai ? c.agent : detail.assigneeName ?? c.unassigned)")
                                 .font(.caption).foregroundStyle(accent.palette.muted).lineLimit(1)
                         }
                         Spacer(minLength: 0)
@@ -156,6 +156,11 @@ struct ChatView: View {
                 .foregroundStyle(badgeColor).padding(.horizontal, 8).padding(.vertical, 5)
                 .background(badgeColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 if let team = detail.teamName { Text(team).font(.caption).foregroundStyle(accent.palette.muted).lineLimit(1) }
+                // The row has no room for the words; the details sheet spells the source out.
+                if let source = InboxRules.acquisitionSource(detail.acquisition) {
+                    Image(systemName: "megaphone").font(.system(size: 13)).foregroundStyle(accent.palette.muted)
+                        .accessibilityLabel(source == .post ? c.fromPost : c.fromAd)
+                }
                 Spacer()
                 if !resolved {
                     // Taking over lives in the footer while the assistant replies; the
@@ -234,6 +239,7 @@ struct ChatView: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
+                    if let call = detail.phoneCall { CallHeader(call: call).padding(.bottom, 6) }
                     if detail.messages.isEmpty {
                         VStack(spacing: 12) {
                             Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 34)).foregroundStyle(accent.palette.subtle)
@@ -302,6 +308,19 @@ struct ChatView: View {
                 }
                 .padding(.leading, 14).padding(.top, 10)
             }
+            if store.loaded, let pause = InboxRules.phonePauseDeadline(detail) {
+                HStack(spacing: 10) {
+                    Image(systemName: "clock").font(.system(size: 16)).foregroundStyle(accent.color)
+                    Text(c.phonePause.replacingOccurrences(of: "{time}", with: pause.formatted(date: .omitted, time: .shortened)))
+                        .font(.footnote).foregroundStyle(accent.palette.ink).frame(maxWidth: .infinity, alignment: .leading)
+                    Button(c.keepManual) {
+                        Task { await store.mutate(server, session) { try await PortalAPI.setMode(server, session, id: detail.id, mode: .human) } }
+                    }
+                    .font(.footnote.weight(.semibold)).foregroundStyle(accent.color).disabled(store.busy)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(accent.tint())
+            }
             if resolved {
                 HStack(spacing: 10) {
                     Image(systemName: archived ? "archivebox" : "checkmark.circle").font(.system(size: 20)).foregroundStyle(accent.color)
@@ -310,6 +329,19 @@ struct ChatView: View {
                 .padding(17)
             } else if !store.loaded {
                 EmptyView()
+            } else if !InboxRules.acceptsWrittenReplies(detail.channel) {
+                // Taking over still matters on a call: it keeps the case open after the hang-up.
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(c.callNoReply).fontWeight(.bold).foregroundStyle(accent.palette.ink)
+                    Text(c.callNoReplyHint).font(.footnote).foregroundStyle(accent.palette.muted)
+                    if detail.mode == .ai {
+                        ActionRow(label: s.chat.takeOver, symbol: "hand.raised", disabled: store.busy) {
+                            Task { await store.mutate(server, session) { try await PortalAPI.setMode(server, session, id: detail.id, mode: .human) } }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
             } else if detail.mode == .ai {
                 ActionRow(label: s.chat.takeOverWide, symbol: "hand.raised", disabled: store.busy, filled: true) {
                     Task { await store.mutate(server, session) { try await PortalAPI.setMode(server, session, id: detail.id, mode: .human) } }
@@ -408,7 +440,17 @@ struct ChatView: View {
                 VStack(spacing: 9) {
                     Avatar(name: who, size: 70, radius: 24, fontSize: 26)
                     Text(who).font(.title3.weight(.bold)).foregroundStyle(accent.palette.ink).multilineTextAlignment(.center)
-                    Text("\(Conversations.channelLabel(detail.channel)) · \(resolved ? c.resolved : c.open)").foregroundStyle(accent.palette.muted)
+                    Text("\(Conversations.channelLine(detail.channel, account: detail.accountLabel)) · \(resolved ? c.resolved : c.open)").foregroundStyle(accent.palette.muted).multilineTextAlignment(.center)
+                    if let source = InboxRules.acquisitionSource(detail.acquisition) {
+                        VStack(spacing: 3) {
+                            Label(source == .post ? c.fromPost : c.fromAd, systemImage: "megaphone").font(.footnote.weight(.semibold)).foregroundStyle(accent.color)
+                            if let about = InboxRules.acquisitionDetail(detail.acquisition) {
+                                Text(about).font(.caption).foregroundStyle(accent.palette.muted).multilineTextAlignment(.center).lineLimit(3).textSelection(.enabled)
+                            }
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(accent.tint(), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
                 }
                 .frame(maxWidth: .infinity).padding(.bottom, 16)
                 ActionRow(label: c.assignee, subtitle: detail.assigneeName ?? (detail.mode == .ai ? c.agent : c.unassigned), symbol: "person", disabled: resolved || store.busy || store.contextLoading) { sheet = .assignee }
@@ -424,7 +466,11 @@ struct ChatView: View {
                 if let contact = store.contact {
                     contactEditor(contact, detail: detail, server: server, session: session)
                 } else if let phone = store.contactPhone(detail) {
-                    Text("\(c.phone): \(DialCodes.format(phone))").foregroundStyle(accent.palette.muted).padding(12)
+                    HStack(spacing: 2) {
+                        Text("\(c.phone): \(DialCodes.format(phone))").foregroundStyle(accent.palette.muted)
+                        if let dialable = DialCodes.international(phone) { CopyButton(value: dialable, label: ContactsStrings.current.copyPhone) }
+                    }
+                    .padding(12)
                 }
                 if detail.contactId != nil, !archived, session.has("contacts.manage") {
                     ActionRow(label: c.blockContact, symbol: "hand.raised", disabled: store.busy, destructive: true) { store.error = nil; sheet = .block }
@@ -522,11 +568,18 @@ struct ChatView: View {
             || store.fields.contains { (store.contactAttributes[$0.key] ?? "") != (contact.attributes?[$0.key] ?? "") }
         VStack(alignment: .leading, spacing: 10) {
             SectionTitle(text: c.contact)
-            Text("\(c.phone): \(store.contactPhone(detail).map { DialCodes.format($0) } ?? "–")").foregroundStyle(accent.palette.muted)
+            HStack(spacing: 2) {
+                Text("\(c.phone): \(store.contactPhone(detail).map { DialCodes.format($0) } ?? "–")").foregroundStyle(accent.palette.muted)
+                if let dialable = DialCodes.international(store.contactPhone(detail)) { CopyButton(value: dialable, label: ContactsStrings.current.copyPhone) }
+            }
             Text(c.name).font(.caption.weight(.semibold)).foregroundStyle(accent.palette.muted)
             FormTextField(text: Binding(get: { store.contactName }, set: { store.contactName = $0 }), disabled: store.busy, accessibilityLabel: c.name)
             Text(c.email).font(.caption.weight(.semibold)).foregroundStyle(accent.palette.muted)
-            FormTextField(text: Binding(get: { store.contactEmail }, set: { store.contactEmail = $0 }), keyboard: .emailAddress, disabled: store.busy, autocapitalize: .never, accessibilityLabel: c.email)
+            HStack(spacing: 2) {
+                FormTextField(text: Binding(get: { store.contactEmail }, set: { store.contactEmail = $0 }), keyboard: .emailAddress, disabled: store.busy, autocapitalize: .never, accessibilityLabel: c.email)
+                // The saved address, not what is being typed over it.
+                if let saved = contact.email?.trimmingCharacters(in: .whitespacesAndNewlines), !saved.isEmpty { CopyButton(value: saved, label: ContactsStrings.current.copyEmail) }
+            }
             ForEach(store.fields) { field in
                 Text(field.label).font(.caption.weight(.semibold)).foregroundStyle(accent.palette.muted)
                 FormTextField(text: Binding(get: { store.contactAttributes[field.key] ?? "" }, set: { store.contactAttributes[field.key] = $0 }),
@@ -590,6 +643,44 @@ struct ChatView: View {
     }
 }
 
+/// Above a call's transcript: who called, how long it took, and its summary once the hang-up is reported.
+struct CallHeader: View {
+    let call: PhoneCall
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        let c = ChatStrings.current
+        VStack(alignment: .leading, spacing: 8) {
+            Label(c.callTitle, systemImage: "phone").font(.subheadline.weight(.bold)).foregroundStyle(accent.palette.ink)
+            FlowLayout(spacing: 6) {
+                if let caller = call.caller, !caller.isEmpty { fact(c.callCaller, caller) }
+                if call.endedAt != nil {
+                    if let seconds = call.durationSeconds { fact(c.callDuration, InboxRules.callDuration(seconds)) }
+                    if let cost = call.costUsd { fact(c.callCost, InboxRules.callCost(cost)) }
+                } else {
+                    Text(c.callInProgress).font(.caption.weight(.bold)).foregroundStyle(accent.color)
+                        .padding(.horizontal, 9).padding(.vertical, 5).background(accent.tint(), in: Capsule())
+                }
+            }
+            if let summary = call.summary, !summary.isEmpty {
+                (Text("\(c.callSummary): ").fontWeight(.semibold) + Text(summary))
+                    .font(.footnote).foregroundStyle(accent.palette.ink).textSelection(.enabled)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(accent.palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(accent.palette.line, lineWidth: 0.5))
+    }
+
+    private func fact(_ label: String, _ value: String) -> some View {
+        (Text("\(label): ").foregroundStyle(accent.palette.muted) + Text(value).fontWeight(.semibold).foregroundStyle(accent.palette.ink))
+            .font(.caption)
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(accent.palette.canvas, in: Capsule())
+    }
+}
+
 /// One message, drawn as a bubble or an activity line.
 struct MessageBubble: View {
     let message: Message
@@ -621,58 +712,77 @@ struct MessageBubble: View {
             let delivery = InboxRules.delivery(message.deliveryStatus)
             HStack {
                 if outgoing { Spacer(minLength: 40) }
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 15) {
-                        Text("\(message.senderName ?? (outgoing ? c.agent : who))\(ai ? " · \(c.ai)" : "")")
-                            .font(.caption2.weight(.bold)).foregroundStyle(text.opacity(0.8))
-                        Spacer(minLength: 0)
-                        if actionable {
-                            Button { onAction(message) } label: { Image(systemName: "ellipsis").font(.system(size: 15)).foregroundStyle(text) }
-                                .disabled(busy).accessibilityLabel(c.actions)
+                VStack(alignment: outgoing ? .trailing : .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 15) {
+                            Text("\(message.senderName ?? (outgoing ? c.agent : who))\(ai ? " · \(c.ai)" : "")")
+                                .font(.caption2.weight(.bold)).foregroundStyle(text.opacity(0.8))
+                            Spacer(minLength: 0)
+                            if actionable {
+                                Button { onAction(message) } label: { Image(systemName: "ellipsis").font(.system(size: 15)).foregroundStyle(text) }
+                                    .disabled(busy).accessibilityLabel(c.actions)
+                            }
                         }
-                    }
-                    if message.quotedMessageId != nil {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(quoted?.senderName ?? (quoted?.isOutgoing == true ? c.agent : who)).font(.caption2.weight(.bold)).foregroundStyle(text).lineLimit(1)
-                            Text(quoted.map { $0.content.isEmpty ? ($0.attachments.isEmpty ? c.unavailableQuote : s.attachment.generic) : $0.content } ?? c.unavailableQuote)
-                                .font(.caption).foregroundStyle(text).lineLimit(3)
+                        if message.quotedMessageId != nil {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(quoted?.senderName ?? (quoted?.isOutgoing == true ? c.agent : who)).font(.caption2.weight(.bold)).foregroundStyle(text).lineLimit(1)
+                                Text(quoted.map { $0.content.isEmpty ? ($0.attachments.isEmpty ? c.unavailableQuote : s.attachment.generic) : $0.content } ?? c.unavailableQuote)
+                                    .font(.caption).foregroundStyle(text).lineLimit(3)
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                            .overlay(alignment: .leading) { Rectangle().fill(text).frame(width: 3) }
+                            .clipShape(RoundedRectangle(cornerRadius: 5))
                         }
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
-                        .overlay(alignment: .leading) { Rectangle().fill(text).frame(width: 3) }
-                        .clipShape(RoundedRectangle(cornerRadius: 5))
-                    }
-                    ForEach(message.attachments) { attachment in
-                        AttachmentView(attachment: attachment, server: server, session: session, conversationId: detail.id, outgoing: outgoing && !ai)
-                            .padding(.vertical, 4)
-                    }
-                    if !message.content.isEmpty {
-                        Text(RichText.attributed(message.content)).font(.subheadline).foregroundStyle(text).textSelection(.enabled)
-                    }
-                    HStack(spacing: 5) {
-                        Spacer(minLength: 0)
-                        Text(When.time(message.createdAt)).font(.system(size: 10)).foregroundStyle(text.opacity(0.7))
-                        if outgoing, detail.channel == "whatsapp_cloud" || InboxRules.isSocialChannel(detail.channel), let delivery {
-                            Image(systemName: delivery.symbol).font(.system(size: 11)).foregroundStyle(text)
-                            Text(c.delivery(delivery.label)).font(.system(size: 10)).foregroundStyle(text.opacity(0.8))
+                        ForEach(message.attachments) { attachment in
+                            AttachmentView(attachment: attachment, server: server, session: session, conversationId: detail.id, outgoing: outgoing && !ai)
+                                .padding(.vertical, 4)
                         }
-                    }
-                    if let error = message.deliveryError, !error.isEmpty { Text(error).font(.caption2).foregroundStyle(text) }
-                    if message.reaction != nil || message.incomingReaction != nil {
+                        if !message.content.isEmpty {
+                            Text(RichText.attributed(message.content)).font(.subheadline).foregroundStyle(text).textSelection(.enabled)
+                        }
                         HStack(spacing: 5) {
-                            ForEach([message.reaction, message.incomingReaction].compactMap { $0 }.filter { !$0.isEmpty }, id: \.self) { reaction in
-                                Text(reaction).font(.subheadline).padding(.horizontal, 7).padding(.vertical, 2).background(accent.palette.surface, in: Capsule())
+                            Spacer(minLength: 0)
+                            Text(When.time(message.createdAt)).font(.system(size: 10)).foregroundStyle(text.opacity(0.7))
+                            if outgoing, detail.channel == "whatsapp_cloud" || InboxRules.isSocialChannel(detail.channel), let delivery {
+                                Image(systemName: delivery.symbol).font(.system(size: 11)).foregroundStyle(text)
+                                Text(c.delivery(delivery.label)).font(.system(size: 10)).foregroundStyle(text.opacity(0.8))
+                            }
+                        }
+                        if let error = message.deliveryError, !error.isEmpty { Text(error).font(.caption2).foregroundStyle(text) }
+                        if message.reaction != nil || message.incomingReaction != nil {
+                            HStack(spacing: 5) {
+                                ForEach([message.reaction, message.incomingReaction].compactMap { $0 }.filter { !$0.isEmpty }, id: \.self) { reaction in
+                                    Text(reaction).font(.subheadline).padding(.horizontal, 7).padding(.vertical, 2).background(accent.palette.surface, in: Capsule())
+                                }
                             }
                         }
                     }
-                }
-                .padding(.horizontal, 12).padding(.top, 9).padding(.bottom, 6)
-                .frame(minWidth: 94, alignment: .leading)
-                .background(bubble, in: UnevenRoundedRectangle(cornerRadii: .init(topLeading: 18, bottomLeading: outgoing ? 18 : 5, bottomTrailing: outgoing ? 5 : 18, topTrailing: 18), style: .continuous))
-                .frame(maxWidth: 320, alignment: outgoing ? .trailing : .leading)
-                .contextMenu {
-                    if actionable, !busy { Button(c.actions) { onAction(message) } }
+                    .padding(.horizontal, 12).padding(.top, 9).padding(.bottom, 6)
+                    .frame(minWidth: 94, alignment: .leading)
+                    .background(bubble, in: UnevenRoundedRectangle(cornerRadii: .init(topLeading: 18, bottomLeading: outgoing ? 18 : 5, bottomTrailing: outgoing ? 5 : 18, topTrailing: 18), style: .continuous))
+                    .frame(maxWidth: 320, alignment: outgoing ? .trailing : .leading)
+                    .contextMenu {
+                        if actionable, !busy { Button(c.actions) { onAction(message) } }
+                    }
+                    // A record of what the person could tap, not controls: the tap comes back as their message.
+                    if let buttons = message.buttons, !buttons.isEmpty {
+                        VStack(alignment: outgoing ? .trailing : .leading, spacing: 4) {
+                            ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
+                                HStack(spacing: 5) {
+                                    if let symbol = InboxRules.buttonSymbol(button) { Image(systemName: symbol).font(.system(size: 11)) }
+                                    Text(InboxRules.buttonLabel(button, copyCode: c.buttonCopyCode)).font(.caption.weight(.semibold)).lineLimit(1)
+                                }
+                                .foregroundStyle(accent.color)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(accent.palette.surface, in: Capsule())
+                                .overlay(Capsule().strokeBorder(accent.palette.line, lineWidth: 1))
+                            }
+                        }
+                        .frame(maxWidth: 320, alignment: outgoing ? .trailing : .leading)
+                        .accessibilityElement(children: .combine)
+                    }
                 }
                 if !outgoing { Spacer(minLength: 40) }
             }

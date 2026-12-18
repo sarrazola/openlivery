@@ -19,6 +19,10 @@ struct ChatStrings {
     let caption, attached, pickFailed, recordFailed, notifications: String
     let recordAudio, reviewAudio, review, audioReady, micUnavailable, recordingTooShort: String
     let blockContact: String
+    let callTitle, callCaller, callDuration, callCost, callInProgress, callSummary, callNoReply, callNoReplyHint: String
+    let buttonCopyCode: String
+    let fromAd, fromPost, account: String
+    let phonePause, keepManual: String
     let summarize, summaryTitle, summaryWriting, summaryMeta, summaryStale, summaryUpdate, summaryPrivate, summaryFailed: String
     let events: [String: String]
 
@@ -85,6 +89,12 @@ struct ChatStrings {
         micUnavailable: "The microphone is unavailable. Open the app directly on your phone and check microphone access in Settings.",
         recordingTooShort: "Recording is too short. Try again.",
         blockContact: "Block contact",
+        callTitle: "Phone call", callCaller: "Caller", callDuration: "Duration", callCost: "Cost", callInProgress: "Call in progress", callSummary: "Summary",
+        callNoReply: "Phone calls cannot be answered in writing",
+        callNoReplyHint: "This is the transcript of the call. A message written here would not reach the caller.",
+        buttonCopyCode: "Copy offer code",
+        fromAd: "From an ad", fromPost: "From a post", account: "Account",
+        phonePause: "Paused after a phone reply until {time}", keepManual: "Keep under human control",
         summarize: "Summarize conversation", summaryTitle: "Conversation summary", summaryWriting: "Writing the summary…",
         summaryMeta: "{count} messages · {when}", summaryStale: "New messages since this summary", summaryUpdate: "Update",
         summaryPrivate: "Only your team sees this. It is not sent to the customer.", summaryFailed: "Could not load the summary",
@@ -99,6 +109,7 @@ struct ChatStrings {
             "escalated": "{actor} escalated to {target}: {reason}",
             "archived": "{actor} archived the conversation", "unarchived": "{actor} restored the conversation from the archive",
             "blocked": "{actor} blocked the contact", "unblocked": "{actor} unblocked the contact; messages sent while blocked were not answered",
+            "answered_from_phone": "{actor} replied from the phone; the AI is temporarily paused", "resumed_after_phone": "The phone pause ended; the AI can reply again",
         ]
     )
 
@@ -139,6 +150,12 @@ struct ChatStrings {
         micUnavailable: "El micrófono no está disponible. Abre la app directamente en tu teléfono y revisa el acceso al micrófono en Ajustes.",
         recordingTooShort: "La grabación es demasiado corta. Inténtalo de nuevo.",
         blockContact: "Bloquear contacto",
+        callTitle: "Llamada", callCaller: "Llamó", callDuration: "Duración", callCost: "Costo", callInProgress: "Llamada en curso", callSummary: "Resumen",
+        callNoReply: "Las llamadas no se responden por escrito",
+        callNoReplyHint: "Esta es la transcripción de la llamada. Un mensaje escrito aquí no le llegaría a quien llamó.",
+        buttonCopyCode: "Copiar código de oferta",
+        fromAd: "Desde un anuncio", fromPost: "Desde una publicación", account: "Cuenta",
+        phonePause: "Pausa por respuesta desde el teléfono hasta {time}", keepManual: "Mantener el control humano",
         summarize: "Resumir conversación", summaryTitle: "Resumen de la conversación", summaryWriting: "Escribiendo el resumen…",
         summaryMeta: "{count} mensajes · {when}", summaryStale: "Hay mensajes nuevos desde este resumen", summaryUpdate: "Actualizar",
         summaryPrivate: "Solo lo ve tu equipo. No se envía al cliente.", summaryFailed: "No se pudo cargar el resumen",
@@ -153,6 +170,7 @@ struct ChatStrings {
             "escalated": "{actor} escaló a {target}: {reason}",
             "archived": "{actor} archivó la conversación", "unarchived": "{actor} restauró la conversación del archivo",
             "blocked": "{actor} bloqueó el contacto", "unblocked": "{actor} desbloqueó el contacto; los mensajes enviados durante el bloqueo no se respondieron",
+            "answered_from_phone": "{actor} respondió desde el teléfono; la IA está pausada temporalmente", "resumed_after_phone": "Terminó la pausa del teléfono; la IA puede responder de nuevo",
         ]
     )
 }

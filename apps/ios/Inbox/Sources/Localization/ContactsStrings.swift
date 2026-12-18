@@ -14,6 +14,9 @@ struct ContactsStrings {
     let delete, deleteTitle, deleteWarning, deleteTypeName, deleteWord, deleteConfirm, deleteFailed: String
     let merge, mergeTitle, mergeDescription, mergePrimaryLabel, mergeNoCandidates, mergeWarning, mergeConfirm, mergeFailed: String
     let fieldsHeading, fieldsEmpty: String
+    let allTags, historyDates, historyLast7, historyLast30, historyThisMonth, historyLastMonth, historyCustom: String
+    let historyFrom, historyTo, historyApply, historyClear, noHistoryInRange: String
+    let copyPhone, copyEmail, copied: String
 
     static var current: ContactsStrings { AppLocale.pick(en, es) }
 
@@ -42,13 +45,16 @@ struct ContactsStrings {
         blockUnblockCopy: "You can unblock them any time from Contacts, which lifts both. What they wrote while blocked is not answered; their next message opens a fresh conversation.",
         blockFailed: "Could not update the block",
         delete: "Delete", deleteTitle: "Delete {name}",
-        deleteWarning: "This deletes the contact and their {count} conversations, with every message in them. It cannot be undone.",
+        deleteWarning: "This deletes the contact and every conversation with them ({count}), with all their messages. It cannot be undone.",
         deleteTypeName: "Type \"{word}\" to confirm", deleteWord: "DELETE", deleteConfirm: "Delete contact and conversations", deleteFailed: "Could not delete this contact",
         merge: "Merge", mergeTitle: "Merge {name}",
         mergeDescription: "Combine two profiles into one, with all their conversations. The primary contact's details win when both have a value.",
         mergePrimaryLabel: "Primary contact (the one that stays)", mergeNoCandidates: "There is no other contact to merge with.",
         mergeWarning: "{merged} will be deleted and their conversations will move to {primary}.", mergeConfirm: "Merge contact", mergeFailed: "Could not merge these contacts",
-        fieldsHeading: "Details", fieldsEmpty: "Nothing saved yet. The agent fills these in conversation, or edit the contact."
+        fieldsHeading: "Details", fieldsEmpty: "Nothing saved yet. The agent fills these in conversation, or edit the contact.",
+        allTags: "All", historyDates: "Dates", historyLast7: "Last 7 days", historyLast30: "Last 30 days", historyThisMonth: "This month", historyLastMonth: "Last month",
+        historyCustom: "Custom range", historyFrom: "From", historyTo: "To", historyApply: "Apply", historyClear: "Clear dates", noHistoryInRange: "No conversations in that range.",
+        copyPhone: "Copy phone number", copyEmail: "Copy e-mail", copied: "Copied"
     )
 
     static let es = ContactsStrings(
@@ -76,12 +82,15 @@ struct ContactsStrings {
         blockUnblockCopy: "Puedes desbloquearlo cuando quieras desde Contactos, y eso quita los dos. Lo que escribió mientras estuvo bloqueado no se responde; su siguiente mensaje abre una conversación nueva.",
         blockFailed: "No pudimos actualizar el bloqueo",
         delete: "Eliminar", deleteTitle: "Eliminar a {name}",
-        deleteWarning: "Se eliminarán el contacto y sus {count} conversaciones, con todos sus mensajes. No se puede deshacer.",
+        deleteWarning: "Se eliminarán el contacto y todas sus conversaciones ({count}), con todos sus mensajes. No se puede deshacer.",
         deleteTypeName: "Escribe \"{word}\" para confirmar", deleteWord: "ELIMINAR", deleteConfirm: "Eliminar contacto y conversaciones", deleteFailed: "No pudimos eliminar el contacto",
         merge: "Fusionar", mergeTitle: "Fusionar a {name}",
         mergeDescription: "Combina dos perfiles en uno, con todas sus conversaciones. Si ambos tienen un dato, gana el del contacto principal.",
         mergePrimaryLabel: "Contacto principal (el que se conserva)", mergeNoCandidates: "No hay otro contacto con quien fusionar.",
         mergeWarning: "{merged} se eliminará y sus conversaciones pasarán a {primary}.", mergeConfirm: "Fusionar contacto", mergeFailed: "No pudimos fusionar los contactos",
-        fieldsHeading: "Datos", fieldsEmpty: "Nada guardado aún. El agente los completa en la conversación, o edita el contacto."
+        fieldsHeading: "Datos", fieldsEmpty: "Nada guardado aún. El agente los completa en la conversación, o edita el contacto.",
+        allTags: "Todas", historyDates: "Fechas", historyLast7: "Últimos 7 días", historyLast30: "Últimos 30 días", historyThisMonth: "Este mes", historyLastMonth: "Mes pasado",
+        historyCustom: "Rango personalizado", historyFrom: "Desde", historyTo: "Hasta", historyApply: "Aplicar", historyClear: "Quitar fechas", noHistoryInRange: "No hay conversaciones en ese rango.",
+        copyPhone: "Copiar número de teléfono", copyEmail: "Copiar correo", copied: "Copiado"
     )
 }

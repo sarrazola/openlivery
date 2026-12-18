@@ -64,3 +64,10 @@ xcodebuild -project Inbox.xcodeproj -scheme Inbox \
   Screens with nothing yet draw placeholders in the shape of their rows.
   Sign-out and a rejected session remove the files, and deleting a
   conversation or a contact removes its threads.
+- A phone call shows as a conversation: its facts and summary sit above the
+  transcript, and the footer says it cannot be answered in writing instead of
+  offering a composer. The server exposes no recording, so there is nothing to
+  play. Calls appear in the inbox but its channel filter leaves them out,
+  because the conversation list does not accept that channel as a filter.
+- The reports list of conversations is the web's table drawn as cards, newest
+  first and paged on demand. Its CSV export and column picker stay on the web.
