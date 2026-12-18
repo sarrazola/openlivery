@@ -78,6 +78,7 @@ fun ComposerView(
     draft: String, onDraft: (String) -> Unit,
     onSavedReplies: (() -> Unit)?,
     onSendText: (String) -> Unit, onSendFile: (OutgoingFile, String) -> Unit,
+    onAttachmentSelected: (() -> Unit)? = null,
 ) {
     val s = Strings.current.composer
     val c = ChatStrings.current
@@ -136,6 +137,7 @@ fun ComposerView(
         if (granted) { if (!recorder.start()) notice = c.micUnavailable } else notice = c.micUnavailable
     }
 
+    LaunchedEffect(pending) { if (pending != null) onAttachmentSelected?.invoke() }
     LaunchedEffect(recorder.state) { while (recorder.state == Recorder.State.RECORDING) { recorder.tick(); delay(150) } }
 
     Column(Modifier.fillMaxWidth().background(palette.surface)) {

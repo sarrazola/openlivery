@@ -1,17 +1,28 @@
 package com.example.inbox
 
 import com.example.inbox.api.ApiClient
+import com.example.inbox.api.Contact
+import com.example.inbox.api.ContactBlockOptions
 import com.example.inbox.api.Conversation
 import com.example.inbox.api.ConversationDetail
 import com.example.inbox.api.ConversationMode
 import com.example.inbox.api.ConversationStatus
 import com.example.inbox.api.Message
+import com.example.inbox.api.Template
+import com.example.inbox.api.TemplateButton
+import com.example.inbox.api.TemplateHeader
 import com.example.inbox.localization.ChatStrings
+import com.example.inbox.localization.ContactsStrings
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import com.example.inbox.rules.Conversations
 import com.example.inbox.rules.InboxRules
 import com.example.inbox.rules.IsoDate
+import com.example.inbox.rules.RichText
+import com.example.inbox.rules.RichText.Run
+import com.example.inbox.rules.RichText.Style
+import com.example.inbox.ui.TemplateContactValues
+import com.example.inbox.ui.TemplateSendDraft
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -99,5 +110,96 @@ class RulesTest {
         assertEquals("Resolved automatically after 24 h without activity", ChatStrings.en.activityLabel(auto))
         val unknown = Message(id = "m3", kind = "activity", content = "fallback", activity = JsonObject(mapOf("event" to JsonPrimitive("something_else"))))
         assertEquals("fallback", ChatStrings.en.activityLabel(unknown))
+    }
+
+    @Test
+    fun richTextStylesTheMarksChatsUse() {
+        assertEquals(listOf(Run("plain")), RichText.parse("plain"))
+        assertEquals(emptyList<Run>(), RichText.parse(""))
+        assertEquals(
+            listOf(Run("a "), Run("bold", Style.BOLD), Run(" b "), Run("it", Style.ITALIC), Run(" c "), Run("under", Style.ITALIC), Run(" d "), Run("gone", Style.STRIKE), Run(" e "), Run("code", Style.CODE)),
+            RichText.parse("a **bold** b *it* c _under_ d ~gone~ e `code`"),
+        )
+        assertEquals(listOf(Run("x = 1", Style.CODE)), RichText.parse("```\nx = 1\n```"))
+        // An unclosed mark is text, and so is one that would have to cross a line.
+        assertEquals(listOf(Run("2 * 3 and _half")), RichText.parse("2 * 3 and _half"))
+        assertEquals(listOf(Run("*one\ntwo*")), RichText.parse("*one\ntwo*"))
+    }
+
+    @Test
+    fun richTextLeavesMarksInsideWordsAlone() {
+        assertEquals(listOf(Run("order_id_123 and file_name_v2.pdf")), RichText.parse("order_id_123 and file_name_v2.pdf"))
+        assertEquals(listOf(Run("between ~5 and ~10 days")), RichText.parse("between ~5 and ~10 days"))
+        assertEquals(listOf(Run("("), Run("yes", Style.ITALIC), Run(")")), RichText.parse("(_yes_)"))
+    }
+
+    @Test
+    fun richTextFindsLinks() {
+        assertEquals(
+            listOf(Run("See "), Run("https://example.com/a_b_c?x=1", Style.LINK, "https://example.com/a_b_c?x=1"), Run(". Or "), Run("the docs", Style.LINK, "https://example.com/docs"), Run("!")),
+            RichText.parse("See https://example.com/a_b_c?x=1. Or [the docs](https://example.com/docs)!"),
+        )
+        assertEquals(listOf(Run("[not a link](ftp://example.com)")), RichText.parse("[not a link](ftp://example.com)"))
+    }
+
+    private val orderTemplate = Template(
+        name = "order_update", language = "es", status = "APPROVED", body = "Hi {{contact_name}}, order {{order}} is ready.",
+        header = TemplateHeader(format = "IMAGE"), parameters = listOf("contact_name", "order"),
+        buttons = listOf(TemplateButton(type = "QUICK_REPLY", text = "Thanks"), TemplateButton(type = "URL", text = "Track", dynamic = true)),
+    )
+
+    @Test
+    fun templateDraftStartsFromTheContactAndAsksForTheRest() {
+        val draft = TemplateSendDraft(orderTemplate, TemplateContactValues(contactName = "Ana", agentName = "Juan"))
+        assertEquals("Ana", draft.values["contact_name"])
+        assertEquals("IMAGE", draft.mediaHeader)
+        assertNull(draft.headerParameter)
+        assertEquals(listOf(1), draft.dynamicButtons.map { it.index })
+        assertEquals("Hi Ana, order {{order}} is ready.", draft.preview)
+        assertFalse(draft.isComplete)
+        draft.values["order"] = " 42 "
+        draft.buttonValues[1] = "abc"
+        // A media header is only complete with a secure link.
+        draft.headerValue = "http://example.com/a.png"
+        assertFalse(draft.isComplete)
+        draft.headerValue = " https://example.com/a.png "
+        assertTrue(draft.isComplete)
+        assertEquals("Hi Ana, order 42 is ready.", draft.preview)
+        val payload = draft.payload
+        assertEquals(listOf("Ana", "42"), payload.variables)
+        assertEquals("https://example.com/a.png", payload.headerValue)
+        assertEquals(listOf("", "abc"), payload.buttonValues)
+        assertNull(payload.location)
+        assertEquals(
+            """{"name":"order_update","language":"es","variables":["Ana","42"],"header_value":"https://example.com/a.png","button_values":["","abc"]}""",
+            ApiClient.encode(payload),
+        )
+    }
+
+    @Test
+    fun templateDraftNeedsCoordinatesForALocationHeader() {
+        val draft = TemplateSendDraft(Template(name = "visit", language = "en", body = "See you", header = TemplateHeader(format = "LOCATION")), TemplateContactValues())
+        assertFalse(draft.isComplete)
+        draft.latitude = "4.6533"; draft.longitude = "north"
+        assertFalse(draft.isComplete)
+        draft.longitude = "-74.0836"; draft.placeName = " Office "
+        assertTrue(draft.isComplete)
+        assertEquals(-74.0836, draft.payload.location!!.longitude, 0.0)
+        assertEquals("Office", draft.payload.location!!.name)
+    }
+
+    @Test
+    fun contactBlockStateIsReadFromTheServer() {
+        val blocked = ApiClient.json.decodeFromString(Contact.serializer(), """{"id":"c1","name":"Ana","blocked_at":"2026-01-01T10:00:00Z","hard_blocked":true}""")
+        assertTrue(blocked.isBlocked)
+        assertTrue(blocked.hardBlocked)
+        val free = ApiClient.json.decodeFromString(Contact.serializer(), """{"id":"c2","blocked_at":null}""")
+        assertFalse(free.isBlocked)
+        assertFalse(free.hardBlocked)
+        val options = ApiClient.json.decodeFromString(ContactBlockOptions.serializer(), """{"hard_available":false,"hard_unavailable_reason":"window_closed"}""")
+        assertFalse(options.hardAvailable)
+        assertEquals(ContactsStrings.en.blockHardWindow, ContactsStrings.en.hardUnavailable(options.hardUnavailableReason))
+        assertEquals(ContactsStrings.es.blockHardNoWhatsapp, ContactsStrings.es.hardUnavailable("no_whatsapp_api"))
+        assertNull(ContactsStrings.en.hardUnavailable(null))
     }
 }

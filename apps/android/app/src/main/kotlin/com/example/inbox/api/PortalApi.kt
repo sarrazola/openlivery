@@ -94,6 +94,10 @@ object PortalApi {
     suspend fun reply(server: String, session: Session, id: String, content: String, quotedMessageId: String?) =
         change(server, session, id, "reply", "POST", explicit.encodeToString(ReplyBody.serializer(), ReplyBody(content, quotedMessageId)))
 
+    /** Reaches a person again once the reply window has closed. */
+    suspend fun replyWithTemplate(server: String, session: Session, id: String, template: TemplateSend) =
+        change(server, session, id, "reply-template", "POST", ApiClient.encode(template))
+
     suspend fun replyWithFile(server: String, session: Session, id: String, file: OutgoingFile, caption: String): ConversationDetail =
         ApiClient.upload(server, portal(session, "/conversations/${enc(id)}/reply-media"), session.token, file, caption, ConversationDetail.serializer())
 
@@ -170,6 +174,16 @@ object PortalApi {
 
     suspend fun updateContact(server: String, session: Session, id: String, contact: ContactUpdate): Contact =
         ApiClient.request(server, portal(session, "/contacts/${enc(id)}"), Contact.serializer(), "PATCH", contact.toJson(), session.token)
+
+    /** Whether the contact can also be blocked on WhatsApp itself right now. */
+    suspend fun contactBlockOptions(server: String, session: Session, id: String): ContactBlockOptions =
+        ApiClient.request(server, portal(session, "/contacts/${enc(id)}/block"), ContactBlockOptions.serializer(), token = session.token)
+
+    @Serializable private data class BlockBody(val blocked: Boolean, val hard: Boolean)
+
+    /** Blocks or unblocks a contact. `hard` is only read when blocking; unblocking lifts both kinds. */
+    suspend fun setContactBlocked(server: String, session: Session, id: String, blocked: Boolean, hard: Boolean = false): Contact =
+        ApiClient.request(server, portal(session, "/contacts/${enc(id)}/block"), Contact.serializer(), "POST", ApiClient.encode(BlockBody(blocked, hard)), session.token)
 
     /** Reaching out first on the bridge: a free text message that opens a case assigned to the sender. */
     suspend fun startWhatsAppConversation(server: String, session: Session, contactId: String, text: String): ConversationDetail =

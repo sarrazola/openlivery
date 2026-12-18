@@ -1,8 +1,11 @@
 package com.example.inbox.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,9 +27,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -43,19 +49,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.inbox.AppModel
 import com.example.inbox.api.ApiException
+import com.example.inbox.api.CannedReply
+import com.example.inbox.api.Contact
+import com.example.inbox.api.ContactUpdate
 import com.example.inbox.api.Conversation
 import com.example.inbox.api.ConversationDetail
 import com.example.inbox.api.ConversationMode
 import com.example.inbox.api.ConversationStatus
 import com.example.inbox.api.Message
 import com.example.inbox.api.PortalApi
+import com.example.inbox.api.PortalMember
 import com.example.inbox.api.Session
+import com.example.inbox.api.Team
 import com.example.inbox.localization.ChatStrings
 import com.example.inbox.localization.Strings
 import com.example.inbox.rules.Conversations
@@ -71,11 +83,24 @@ class ChatStore(conversation: Conversation) {
     var loaded by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    /** The message the next text reply answers. */
+    var quote by mutableStateOf<Message?>(null)
     var hasNewMessages by mutableStateOf(false)
     var nearBottom = true
     /** True until the thread has made its first jump to the latest message. */
     var initialScrollPending = true
     var foreground = true
+    var members by mutableStateOf<List<PortalMember>>(emptyList())
+    var teams by mutableStateOf<List<Team>>(emptyList())
+    var contact by mutableStateOf<Contact?>(null)
+    var contactName by mutableStateOf("")
+    var contactEmail by mutableStateOf("")
+    var contactNotes by mutableStateOf("")
+    var history by mutableStateOf<List<Conversation>>(emptyList())
+    var canned by mutableStateOf<List<CannedReply>>(emptyList())
+    var cannedQuery by mutableStateOf("")
+    var contextLoading by mutableStateOf(false)
+    var contextError by mutableStateOf<String?>(null)
     var onExpired: (() -> Unit)? = null
 
     private var errorSource: String? = null
@@ -84,6 +109,9 @@ class ChatStore(conversation: Conversation) {
     private var revision = 0
     private var lastMessageId: String? = null
     private var readSignature: String? = null
+
+    fun contactPhone(detail: ConversationDetail): String? =
+        contact?.phone ?: if (InboxRules.isWhatsApp(detail.channel)) Conversations.phone(detail.externalChatId) else null
 
     private fun report(error: Exception, source: String = "action") {
         if (error is ApiException && error.isUnauthorized) onExpired?.invoke()
@@ -151,6 +179,81 @@ class ChatStore(conversation: Conversation) {
             busy = false
         }
     }
+
+    private fun adopt(saved: Contact) {
+        contact = saved
+        contactName = saved.name
+        contactEmail = saved.email ?: ""
+        contactNotes = saved.notes
+    }
+
+    private fun contextFailure(error: Exception, fallback: String): String {
+        if (error is ApiException && error.isUnauthorized) onExpired?.invoke()
+        return (error as? ApiException)?.message ?: fallback
+    }
+
+    /** What the details sheet shows beside the thread: who can take it, the teams, and its contact. */
+    suspend fun loadContext(server: String, session: Session) {
+        contextLoading = true
+        contextError = null
+        var failure: Exception? = null
+        // Each part is asked for on its own, so one refusal does not empty the rest of the sheet.
+        suspend fun <T> attempt(request: suspend () -> T): T? = try {
+            request()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            failure = error
+            null
+        }
+        try {
+            attempt { PortalApi.members(server, session) }?.let { members = it }
+            attempt { PortalApi.teams(server, session) }?.let { teams = it }
+            detail.contactId?.let { contactId ->
+                attempt { PortalApi.contact(server, session, contactId) }?.let { adopt(it) }
+                attempt { PortalApi.contactConversations(server, session, contactId) }?.let { rows -> history = rows.filter { it.id != detail.id } }
+            }
+            failure?.let { contextError = contextFailure(it, ChatStrings.current.loadFailed) }
+        } finally {
+            contextLoading = false
+        }
+    }
+
+    suspend fun loadCanned(server: String, session: Session) {
+        cannedQuery = ""
+        contextLoading = true
+        contextError = null
+        try {
+            canned = PortalApi.cannedReplies(server, session)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            contextError = contextFailure(error, ChatStrings.current.loadFailed)
+        } finally {
+            contextLoading = false
+        }
+    }
+
+    suspend fun saveContact(server: String, session: Session): Boolean {
+        val current = contact ?: return false
+        if (mutating) return false
+        mutating = true
+        busy = true
+        contextError = null
+        return try {
+            val email = contactEmail.trim()
+            adopt(PortalApi.updateContact(server, session, current.id, ContactUpdate(name = contactName.trim(), email = email.ifEmpty { null }, clearEmail = email.isEmpty(), notes = contactNotes)))
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            contextError = contextFailure(error, ChatStrings.current.updateFailed)
+            false
+        } finally {
+            mutating = false
+            busy = false
+        }
+    }
 }
 
 /** The portal's case lifecycle and permissions, presented as a native thread. */
@@ -167,6 +270,10 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
     var now by remember { mutableStateOf(Instant.now()) }
     var draft by remember(conversation.id) { mutableStateOf("") }
     var confirmResolve by remember { mutableStateOf(false) }
+    var sheet by remember(conversation.id) { mutableStateOf<ThreadSheet?>(null) }
+    var messageAction by remember(conversation.id) { mutableStateOf<Message?>(null) }
+    var templateOpen by remember(conversation.id) { mutableStateOf(false) }
+    var blocking by remember(conversation.id) { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val detail = store.detail
@@ -175,6 +282,9 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
     val replyAllowed = store.loaded && InboxRules.canReply(detail, now)
     val windowClosed = InboxRules.isReplyWindowClosed(detail, now)
     val capabilities = InboxRules.capabilities(detail)
+    val social = InboxRules.isSocialChannel(detail.channel)
+    val templatesAllowed = detail.channel == "whatsapp_cloud" && capabilities.templates != false && detail.mode == ConversationMode.HUMAN && !resolved
+    fun openDetails() { sheet = ThreadSheet.DETAILS; scope.launch { store.loadContext(server, session) } }
 
     BackHandler { model.back() }
     LaunchedEffect(conversation.id) { store.onExpired = { model.expireSession() }; store.start(server, session) }
@@ -204,30 +314,45 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
 
     Column(Modifier.fillMaxSize().background(palette.canvas).statusBarsPadding().imePadding().navigationBarsPadding()) {
         // Header
-        Row(Modifier.fillMaxWidth().background(palette.surface).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.chat.back, tint = accent.color, modifier = Modifier.size(44.dp).clickable { model.back() }.padding(10.dp))
-            Avatar(who, 40.dp, 14.dp, 18)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                Text(who, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    listOfNotNull(Conversations.channelName(detail.channel), detail.assigneeName ?: if (detail.mode == ConversationMode.AI) s.inbox.aiHandling else null).joinToString(" · "),
-                    color = palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+        Column(Modifier.fillMaxWidth().background(palette.surface)) {
+            Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.chat.back, tint = accent.color, modifier = Modifier.size(44.dp).clickable { model.back() }.padding(10.dp))
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = c.details) { openDetails() }, verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(who, 40.dp, 14.dp, 18)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        Text(who, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOfNotNull(Conversations.channelName(detail.channel), detail.assigneeName ?: if (detail.mode == ConversationMode.AI) s.inbox.aiHandling else null).joinToString(" · "),
+                            color = palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Icon(Icons.Default.MoreVert, contentDescription = c.details, tint = palette.muted, modifier = Modifier.size(44.dp).clickable { openDetails() }.padding(10.dp))
             }
-            if (!resolved) {
-                val label = if (detail.mode == ConversationMode.AI) s.chat.takeOver else s.chat.handBack
+            // The case's state and what can be done with it sit under the name, which stays wide enough to read.
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val badge = if (resolved) Theme.resolvedGreen else accent.color
                 Text(
-                    label, color = accent.color, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent.tint()).clickable(enabled = store.loaded && !store.busy) {
-                        scope.launch { store.mutate { PortalApi.setMode(server, session, detail.id, if (detail.mode == ConversationMode.AI) ConversationMode.HUMAN else ConversationMode.AI) } }
-                    }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    if (resolved) c.resolved else c.open, color = badge, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(badge.copy(alpha = 0.10f)).padding(horizontal = 8.dp, vertical = 5.dp),
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    c.resolve, color = palette.muted, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
-                    modifier = Modifier.clickable(enabled = store.loaded && !store.busy) { confirmResolve = true }.padding(6.dp),
-                )
+                detail.teamName?.let { Text(it, color = palette.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).padding(start = 9.dp)) }
+                Spacer(Modifier.weight(1f))
+                if (!resolved) {
+                    val label = if (detail.mode == ConversationMode.AI) s.chat.takeOver else s.chat.handBack
+                    Text(
+                        label, color = accent.color, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent.tint()).clickable(enabled = store.loaded && !store.busy) {
+                            scope.launch { store.mutate { PortalApi.setMode(server, session, detail.id, if (detail.mode == ConversationMode.AI) ConversationMode.HUMAN else ConversationMode.AI) } }
+                        }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        c.resolve, color = palette.muted, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                        modifier = Modifier.clickable(enabled = store.loaded && !store.busy) { confirmResolve = true }.padding(6.dp),
+                    )
+                }
             }
         }
         Line()
@@ -248,7 +373,7 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
                                     modifier = Modifier.clip(RoundedCornerShape(9.dp)).background(palette.surface).padding(horizontal = 12.dp, vertical = 5.dp))
                             }
                         }
-                        MessageBubble(message, who, detail, server, session)
+                        MessageBubble(message, who, detail, server, session, now, store.busy) { messageAction = it }
                         Spacer(Modifier.height(6.dp))
                     }
                 }
@@ -268,6 +393,16 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
         // Footer
         Column(Modifier.fillMaxWidth().background(palette.surface)) {
             Line()
+            store.quote?.takeIf { replyAllowed }?.let { quote ->
+                Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(3.dp).height(36.dp).clip(RoundedCornerShape(2.dp)).background(accent.color))
+                    Column(Modifier.weight(1f).padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("${c.quoting} ${quote.senderName ?: if (quote.isOutgoing) c.agent else who}", color = accent.color, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(quote.content.ifEmpty { s.attachment.generic }, color = palette.muted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(Icons.Default.Close, contentDescription = c.cancelQuote, tint = palette.muted, modifier = Modifier.size(44.dp).clickable { store.quote = null }.padding(12.dp))
+                }
+            }
             when {
                 resolved -> Text(c.resolvedHint, color = palette.muted, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 detail.mode == ConversationMode.AI -> Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -281,23 +416,39 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
                         }.padding(horizontal = 14.dp, vertical = 9.dp),
                     )
                 }
-                windowClosed -> Column(Modifier.padding(14.dp)) {
-                    Text(c.windowClosed, color = palette.ink, fontWeight = FontWeight.SemiBold)
-                    Text(c.windowHint, color = palette.muted, fontSize = 13.sp)
+                windowClosed -> Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(if (social) c.socialBlocked else c.windowClosed, color = palette.ink, fontWeight = FontWeight.SemiBold)
+                    Text(if (social) c.socialWindowHint else c.windowHint, color = palette.muted, fontSize = 13.sp)
+                    // A template is the one message WhatsApp Business lets through once the window has closed.
+                    if (templatesAllowed) Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(10.dp)).background(accent.color).clickable(enabled = store.loaded && !store.busy) { templateOpen = true }.padding(vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(Icons.Default.Description, null, tint = accent.onColor, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(c.sendTemplate, color = accent.onColor, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    }
                 }
                 else -> ComposerView(
                     channel = detail.channel, capabilities = capabilities, textAllowed = replyAllowed, busy = store.busy,
-                    draft = draft, onDraft = { draft = it }, onSavedReplies = null,
+                    draft = draft, onDraft = { draft = it },
+                    onSavedReplies = { sheet = ThreadSheet.CANNED; scope.launch { store.loadCanned(server, session) } },
+                    // A file goes out without a quote, so the bar comes down as soon as one is staged.
+                    onAttachmentSelected = { store.quote = null },
                     onSendText = { text ->
                         draft = ""
-                        scope.launch { store.nearBottom = true; if (!store.mutate { PortalApi.reply(server, session, detail.id, text, null) }) draft = text }
+                        val quoted = store.quote?.takeIf { InboxRules.canQuote(detail, it) }?.id
+                        scope.launch {
+                            store.nearBottom = true
+                            if (store.mutate { PortalApi.reply(server, session, detail.id, text, quoted) }) store.quote = null else draft = text
+                        }
                     },
                     onSendFile = { file, caption ->
                         draft = ""
                         scope.launch {
                             store.nearBottom = true
                             val sent = store.mutate { PortalApi.replyWithFile(server, session, detail.id, file, caption) }
-                            if (sent) file.file.delete() else draft = caption
+                            if (sent) { file.file.delete(); store.quote = null } else draft = caption
                         }
                     },
                 )
@@ -313,10 +464,52 @@ fun ChatScreen(model: AppModel, conversation: Conversation, foreground: Boolean)
             dismissButton = { TextButton({ confirmResolve = false }) { Text(c.cancel) } },
         )
     }
+    sheet?.let { which ->
+        ThreadSheetView(
+            which, store, server, session, who, templatesAllowed, canBlock = detail.contactId != null && session.has("contacts.manage"),
+            onSheet = { sheet = it }, onInsertReply = { draft = it; sheet = null },
+            onTemplate = { sheet = null; templateOpen = true }, onBlock = { sheet = null; blocking = true },
+            onOpen = { model.openConversation(it) },
+        )
+    }
+    messageAction?.let { message ->
+        MessageActionsSheet(
+            message, detail, store.busy, now, onClose = { messageAction = null },
+            onQuote = { store.quote = message; messageAction = null },
+            onReact = { emoji -> messageAction = null; scope.launch { store.mutate { PortalApi.react(server, session, detail.id, message.id, emoji) } } },
+        )
+    }
+    if (templateOpen) {
+        TemplatePicker(
+            server, session,
+            TemplateContactValues(
+                contactName = detail.contactName?.takeIf { it.isNotEmpty() } ?: detail.title,
+                contactPhone = store.contactPhone(detail)?.filter { it.isDigit() } ?: "",
+                contactEmail = store.contact?.email ?: detail.contactEmail ?: "",
+                agentName = session.userName,
+            ),
+            externalError = store.error, onExpired = { model.expireSession() }, onClose = { templateOpen = false },
+        ) { payload ->
+            // The thread can change under the picker; the conditions are read again at the moment of sending.
+            val current = store.detail
+            val allowed = current.channel == "whatsapp_cloud" && InboxRules.capabilities(current).templates != false &&
+                current.mode == ConversationMode.HUMAN && current.status != ConversationStatus.RESOLVED
+            if (allowed) { store.nearBottom = true; store.mutate { PortalApi.replyWithTemplate(server, session, current.id, payload) } } else false
+        }
+    }
+    val contactId = detail.contactId
+    if (blocking && contactId != null) {
+        BlockContactSheet(server, session, contactId, who, onExpired = { model.expireSession() }, onClose = { blocking = false }) {
+            // A blocked contact's conversations leave the inbox, so the thread is left too.
+            blocking = false
+            model.back()
+        }
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubble(message: Message, who: String, detail: ConversationDetail, server: String, session: Session) {
+private fun MessageBubble(message: Message, who: String, detail: ConversationDetail, server: String, session: Session, now: Instant, busy: Boolean, onAction: (Message) -> Unit) {
     val accent = LocalAccent.current
     val palette = accent.palette
     val c = ChatStrings.current
@@ -333,10 +526,19 @@ private fun MessageBubble(message: Message, who: String, detail: ConversationDet
     val text = if (outgoing && !ai) accent.onColor else palette.ink
     val quoted = message.quotedMessageId?.let { id -> detail.messages.firstOrNull { it.id == id } }
     val delivery = InboxRules.delivery(message.deliveryStatus)
+    val actionable = InboxRules.canQuote(detail, message, now) || InboxRules.canReact(detail, message)
+    val uriHandler = LocalUriHandler.current
     val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = if (outgoing) 18.dp else 5.dp, bottomEnd = if (outgoing) 5.dp else 18.dp)
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start) {
-        Column(Modifier.widthIn(min = 94.dp, max = 320.dp).clip(shape).background(bubble).padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text((message.senderName ?: if (outgoing) c.agent else who) + (if (ai) " · ${c.ai}" else ""), color = text.copy(alpha = 0.8f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        // A long press opens the same actions as the dots; taps still reach the links and attachments inside.
+        val press = if (actionable && !busy) Modifier.combinedClickable(remember { MutableInteractionSource() }, indication = null, onLongClick = { onAction(message) }, onClick = {}) else Modifier
+        Column(Modifier.widthIn(min = 94.dp, max = 320.dp).clip(shape).background(bubble).then(press).padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text((message.senderName ?: if (outgoing) c.agent else who) + (if (ai) " · ${c.ai}" else ""), color = text.copy(alpha = 0.8f), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (actionable) {
+                    Icon(Icons.Default.MoreHoriz, contentDescription = c.actions, tint = text.copy(alpha = if (busy) 0.4f else 0.8f), modifier = Modifier.size(18.dp).clip(RoundedCornerShape(50)).clickable(enabled = !busy) { onAction(message) })
+                }
+            }
             if (message.quotedMessageId != null) {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(Color.Gray.copy(alpha = 0.12f)).padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(quoted?.senderName ?: if (quoted?.isOutgoing == true) c.agent else who, color = text, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -346,7 +548,9 @@ private fun MessageBubble(message: Message, who: String, detail: ConversationDet
             message.attachments.forEach { attachment ->
                 Box(Modifier.padding(vertical = 4.dp)) { AttachmentView(attachment, server, session, detail.id, outgoing && !ai) }
             }
-            if (message.content.isNotEmpty()) Text(message.content, color = text, fontSize = 15.sp)
+            if (message.content.isNotEmpty()) {
+                Text(remember(message.content) { richText(message.content) { url -> runCatching { uriHandler.openUri(url) } } }, color = text, fontSize = 15.sp)
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                 Text(When.time(message.createdAt), color = text.copy(alpha = 0.7f), fontSize = 10.sp)
                 if (outgoing && (detail.channel == "whatsapp_cloud" || InboxRules.isSocialChannel(detail.channel)) && delivery != null) {

@@ -1,6 +1,7 @@
 package com.example.inbox.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -27,11 +28,14 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -61,6 +65,7 @@ import com.example.inbox.api.PortalApi
 import com.example.inbox.api.Session
 import com.example.inbox.api.Team
 import com.example.inbox.localization.Strings
+import com.example.inbox.localization.WorkspaceStrings
 import com.example.inbox.rules.Conversations
 import com.example.inbox.rules.InboxRules
 import com.example.inbox.rules.When
@@ -243,6 +248,7 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
     val session = model.session ?: return
     val server = model.server
     val scope = rememberCoroutineScope()
+    var filtersOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(store.filterKey, session.token) {
         store.onExpired = { model.expireSession() }
@@ -269,9 +275,17 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
         // Controls
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SearchField(store.search, s.inbox.search, { store.search = it })
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.canvas).padding(3.dp)) {
-                Segment("${s.inbox.open} ${store.summary?.open ?: ""}".trim(), store.status == ConversationStatus.OPEN, Modifier.weight(1f)) { store.show(ConversationStatus.OPEN) }
-                Segment("${s.inbox.resolved} ${store.summary?.resolved ?: ""}".trim(), store.status == ConversationStatus.RESOLVED, Modifier.weight(1f)) { store.show(ConversationStatus.RESOLVED) }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(palette.canvas).padding(3.dp)) {
+                    Segment("${s.inbox.open} ${store.summary?.open ?: ""}".trim(), store.status == ConversationStatus.OPEN, Modifier.weight(1f)) { store.show(ConversationStatus.OPEN) }
+                    Segment("${s.inbox.resolved} ${store.summary?.resolved ?: ""}".trim(), store.status == ConversationStatus.RESOLVED, Modifier.weight(1f)) { store.show(ConversationStatus.RESOLVED) }
+                }
+                val shape = RoundedCornerShape(10.dp)
+                Box(
+                    Modifier.size(width = 45.dp, height = 38.dp).clip(shape).background(if (store.filterActive) accent.tint() else palette.surface)
+                        .border(1.dp, if (store.filterActive) accent.color else palette.line, shape).clickable { filtersOpen = true },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Default.Tune, contentDescription = s.inbox.filters, tint = accent.color, modifier = Modifier.size(20.dp)) }
             }
             if (store.status == ConversationStatus.OPEN) {
                 val folders = if (session.userId == null) listOf(ConversationsStore.Folder.ALL, ConversationsStore.Folder.UNREAD, ConversationsStore.Folder.AI)
@@ -292,6 +306,11 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
                         Pill(label, count?.let { if (it > 99) "99+" else it.toString() }, store.folder == folder) { store.folder = folder }
                     }
                 }
+            }
+            // What narrows the list stays on screen, each with its own way out.
+            if (store.filterActive) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (store.channel.isNotEmpty()) FilterChip(channelIcon(store.channel), Conversations.channelName(store.channel), s.inbox.clearFilters) { store.channel = "" }
+                if (store.team.isNotEmpty()) FilterChip(Icons.Default.Groups, store.teams.firstOrNull { it.id == store.team }?.name ?: s.inbox.teams, s.inbox.clearFilters) { store.team = "" }
             }
         }
         store.error?.let { error ->
@@ -336,6 +355,35 @@ fun InboxScreen(model: AppModel, store: ConversationsStore, foreground: Boolean,
                 }
             }
         }
+    }
+
+    if (filtersOpen) {
+        SheetScaffold(s.inbox.filters, s.inbox.done, onClose = { filtersOpen = false }) {
+            FieldLabel(WorkspaceStrings.current.channels)
+            FILTER_CHANNELS.forEach { value ->
+                ChoiceRow(if (value.isEmpty()) s.inbox.allChannels else Conversations.channelName(value), selected = store.channel == value) { store.channel = value }
+            }
+            FieldLabel(s.inbox.teams)
+            ChoiceRow(s.inbox.allTeams, selected = store.team.isEmpty()) { store.team = ""; filtersOpen = false }
+            store.teams.forEach { team -> ChoiceRow(team.name, selected = store.team == team.id) { store.team = team.id; filtersOpen = false } }
+        }
+    }
+}
+
+/** The channels the list can be narrowed to; empty is all of them. */
+private val FILTER_CHANNELS = listOf("", "whatsapp", "whatsapp_cloud", "instagram", "messenger", "widget")
+
+/** An active filter, removed by tapping it. */
+@Composable
+private fun FilterChip(icon: ImageVector, label: String, clearLabel: String, onClear: () -> Unit) {
+    val accent = LocalAccent.current
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(accent.tint()).clickable(onClickLabel = clearLabel, onClick = onClear).padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(icon, null, tint = accent.color, modifier = Modifier.size(14.dp))
+        Text(label, color = accent.color, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Icon(Icons.Default.Close, null, tint = accent.color, modifier = Modifier.size(14.dp))
     }
 }
 

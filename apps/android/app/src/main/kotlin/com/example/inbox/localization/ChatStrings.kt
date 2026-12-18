@@ -15,6 +15,11 @@ class ChatStrings(
     val file: String, val removeFile: String, val attachmentFailed: String, val attachmentRetry: String, val audioFailed: String, val openFile: String,
     val viewImage: String, val caption: String, val attached: String, val pickFailed: String, val recordFailed: String,
     val recordAudio: String, val audioReady: String, val micUnavailable: String, val recordingTooShort: String,
+    val contact: String, val name: String, val phone: String, val email: String, val notes: String, val notesHint: String,
+    val history: String, val noHistory: String, val loadFailed: String, val shared: String, val noMedia: String, val blockContact: String,
+    val sendTemplate: String, val templates: String, val noTemplates: String, val templateValue: String, val preview: String,
+    val mediaLink: String, val latitude: String, val longitude: String, val placeName: String, val address: String,
+    val buttonCode: String, val buttonLink: String,
     val events: Map<String, String>,
 ) {
     fun delivery(label: String): String = when (label) {
@@ -56,12 +61,21 @@ class ChatStrings(
             caption = "Add a caption", attached = "Ready to send", pickFailed = "Could not select that file", recordFailed = "Could not finish recording. Try again.",
             recordAudio = "Record audio", audioReady = "Audio message",
             micUnavailable = "The microphone is unavailable. Check microphone access in Settings.", recordingTooShort = "Recording is too short. Try again.",
+            contact = "Contact", name = "Name", phone = "Phone", email = "Email", notes = "Contact notes",
+            notesHint = "Visible to your team. These notes are not sent to the contact.",
+            history = "Previous conversations", noHistory = "No other conversations", loadFailed = "Could not load conversation details",
+            shared = "Shared content", noMedia = "No attachments yet", blockContact = "Block contact",
+            sendTemplate = "Send template", templates = "Approved templates",
+            noTemplates = "No approved templates are available. Create and submit one from the inbox on the web.",
+            templateValue = "Value", preview = "Preview", mediaLink = "Link to the {kind}", latitude = "Latitude", longitude = "Longitude",
+            placeName = "Place name", address = "Address", buttonCode = "Code to copy", buttonLink = "Link for \"{text}\"",
             events = mapOf(
                 "resolved" to "{actor} resolved the conversation", "reopened" to "{actor} reopened the conversation", "reopened_by_contact" to "The contact wrote again",
                 "taken_over" to "{actor} took over the conversation", "returned_to_ai" to "{actor} returned the conversation to the assistant",
                 "auto_resolved" to "Resolved automatically after {hours} h without activity", "self_assigned" to "{actor} is now handling the conversation",
                 "resolved_by_agent" to "{actor} resolved the conversation: {reason}", "closed_unanswered" to "Resolved after {hours} h without an answer to the follow-ups",
                 "assigned" to "{actor} assigned the conversation to {assignee}", "unassigned" to "{actor} removed the assignment", "team_changed" to "{actor} moved the conversation to {team}",
+                "blocked" to "{actor} blocked the contact", "unblocked" to "{actor} unblocked the contact; messages sent while blocked were not answered",
             ),
         )
 
@@ -85,12 +99,21 @@ class ChatStrings(
             caption = "Añade un mensaje", attached = "Listo para enviar", pickFailed = "No se pudo seleccionar ese archivo", recordFailed = "No se pudo terminar la grabación. Inténtalo de nuevo.",
             recordAudio = "Grabar audio", audioReady = "Mensaje de audio",
             micUnavailable = "El micrófono no está disponible. Revisa el acceso al micrófono en Ajustes.", recordingTooShort = "La grabación es demasiado corta. Inténtalo de nuevo.",
+            contact = "Contacto", name = "Nombre", phone = "Teléfono", email = "Correo", notes = "Notas del contacto",
+            notesHint = "Visibles para tu equipo. Estas notas no se envían al contacto.",
+            history = "Conversaciones anteriores", noHistory = "No hay otras conversaciones", loadFailed = "No se pudieron cargar los detalles",
+            shared = "Contenido compartido", noMedia = "Todavía no hay adjuntos", blockContact = "Bloquear contacto",
+            sendTemplate = "Enviar plantilla", templates = "Plantillas aprobadas",
+            noTemplates = "No hay plantillas aprobadas. Crea y envía una a revisión desde la bandeja en la web.",
+            templateValue = "Valor", preview = "Vista previa", mediaLink = "Enlace al {kind}", latitude = "Latitud", longitude = "Longitud",
+            placeName = "Nombre del lugar", address = "Dirección", buttonCode = "Código para copiar", buttonLink = "Enlace para \"{text}\"",
             events = mapOf(
                 "resolved" to "{actor} resolvió la conversación", "reopened" to "{actor} reabrió la conversación", "reopened_by_contact" to "El contacto volvió a escribir",
                 "taken_over" to "{actor} tomó la conversación", "returned_to_ai" to "{actor} devolvió la conversación al asistente",
                 "auto_resolved" to "Resuelta automáticamente tras {hours} h sin actividad", "self_assigned" to "{actor} está atendiendo la conversación",
                 "resolved_by_agent" to "{actor} resolvió la conversación: {reason}", "closed_unanswered" to "Resuelta después de {hours} h sin respuesta a los mensajes de seguimiento",
                 "assigned" to "{actor} asignó la conversación a {assignee}", "unassigned" to "{actor} quitó la asignación", "team_changed" to "{actor} pasó la conversación a {team}",
+                "blocked" to "{actor} bloqueó el contacto", "unblocked" to "{actor} desbloqueó el contacto; los mensajes enviados durante el bloqueo no se respondieron",
             ),
         )
     }

@@ -10,7 +10,17 @@ class ContactsStrings(
     val retry: String, val loadFailed: String, val saveFailed: String, val sendFailed: String, val noPhone: String, val existing: String,
     val conversation: String, val conversations: String, val openCase: String, val openCases: String, val noMessages: String, val duplicatePhone: String,
     val tags: String, val editTags: String, val noTags: String, val noTagsDefined: String, val done: String, val templatesWebOnly: String,
+    val block: String, val unblock: String, val blockedBadge: String, val hardBlockedBadge: String, val blockTitle: String, val blockUpgradeTitle: String,
+    val blockSoft: String, val blockSoftCopy: String, val blockHard: String, val blockHardCopy: String, val blockHardNoWhatsapp: String,
+    val blockHardWindow: String, val blockOnWhatsapp: String, val blockUnblockCopy: String, val blockFailed: String,
 ) {
+    /** Why WhatsApp cannot block this contact right now, when the server said. */
+    fun hardUnavailable(reason: String?): String? = when (reason) {
+        "no_whatsapp_api" -> blockHardNoWhatsapp
+        "window_closed" -> blockHardWindow
+        else -> null
+    }
+
     companion object {
         val current: ContactsStrings get() = AppLocale.pick(en, es)
 
@@ -29,6 +39,16 @@ class ContactsStrings(
             conversation = "conversation", conversations = "conversations", openCase = "open", openCases = "open", noMessages = "No messages yet", duplicatePhone = "A contact with this phone number already exists.",
             tags = "Tags", editTags = "Edit tags", noTags = "No tags", noTagsDefined = "No tags yet. Create them in Settings.", done = "Done",
             templatesWebOnly = "Sending templates from here is not available yet; use the web for this line.",
+            block = "Block", unblock = "Unblock", blockedBadge = "Blocked", hardBlockedBadge = "Blocked on WhatsApp",
+            blockTitle = "Block {name}?", blockUpgradeTitle = "Block {name} on WhatsApp?", blockSoft = "Soft block",
+            blockSoftCopy = "Their messages are kept but nobody answers them: the agent does not reply and spends no tokens, nothing rings, and their conversations leave the inbox. They can keep writing and notice nothing.",
+            blockHard = "Hard block",
+            blockHardCopy = "Everything a soft block does, and WhatsApp blocks them too: they can no longer write to this number, and you cannot write to them.",
+            blockHardNoWhatsapp = "Not available: this contact has not written to a WhatsApp API number.",
+            blockHardWindow = "Not available: WhatsApp only blocks people who wrote in the last 24 hours.",
+            blockOnWhatsapp = "Block on WhatsApp too",
+            blockUnblockCopy = "You can unblock them any time from Contacts, which lifts both. What they wrote while blocked is not answered; their next message opens a fresh conversation.",
+            blockFailed = "Could not update the block",
         )
 
         val es = ContactsStrings(
@@ -46,6 +66,16 @@ class ContactsStrings(
             conversation = "conversación", conversations = "conversaciones", openCase = "abierta", openCases = "abiertas", noMessages = "Sin mensajes todavía", duplicatePhone = "Ya existe un contacto con este teléfono.",
             tags = "Etiquetas", editTags = "Editar etiquetas", noTags = "Sin etiquetas", noTagsDefined = "Todavía no hay etiquetas. Créalas en Configuración.", done = "Listo",
             templatesWebOnly = "Enviar plantillas desde aquí todavía no está disponible; usa la web para esta línea.",
+            block = "Bloquear", unblock = "Desbloquear", blockedBadge = "Bloqueado", hardBlockedBadge = "Bloqueado en WhatsApp",
+            blockTitle = "¿Bloquear a {name}?", blockUpgradeTitle = "¿Bloquear a {name} en WhatsApp?", blockSoft = "Bloqueo suave",
+            blockSoftCopy = "Sus mensajes se guardan pero nadie los responde: el agente no contesta ni gasta tokens, no suena ninguna notificación, y sus conversaciones salen de la bandeja. Puede seguir escribiendo y no nota nada.",
+            blockHard = "Bloqueo total",
+            blockHardCopy = "Todo lo del bloqueo suave, y además WhatsApp lo bloquea: ya no puede escribirle a este número, y tú tampoco puedes escribirle.",
+            blockHardNoWhatsapp = "No disponible: este contacto no ha escrito a un número de la API de WhatsApp.",
+            blockHardWindow = "No disponible: WhatsApp solo bloquea a quien escribió en las últimas 24 horas.",
+            blockOnWhatsapp = "Bloquear también en WhatsApp",
+            blockUnblockCopy = "Puedes desbloquearlo cuando quieras desde Contactos, y eso quita los dos. Lo que escribió mientras estuvo bloqueado no se responde; su siguiente mensaje abre una conversación nueva.",
+            blockFailed = "No se pudo actualizar el bloqueo",
         )
     }
 }

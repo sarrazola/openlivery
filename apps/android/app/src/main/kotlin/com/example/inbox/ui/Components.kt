@@ -21,7 +21,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.OutlinedTextField
@@ -294,7 +303,7 @@ fun FormTextField(value: String, onChange: (String) -> Unit, placeholder: String
 
 /** A tappable row with a label, optional subtitle and a selected state, as a radio or a checkbox. */
 @Composable
-fun ChoiceRow(label: String, subtitle: String? = null, selected: Boolean, checkbox: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+fun ChoiceRow(label: String, subtitle: String? = null, selected: Boolean, checkbox: Boolean = false, enabled: Boolean = true, subtitleLines: Int = 2, onClick: () -> Unit) {
     val accent = LocalAccent.current
     val palette = accent.palette
     Row(
@@ -304,8 +313,9 @@ fun ChoiceRow(label: String, subtitle: String? = null, selected: Boolean, checkb
     ) {
         Column(Modifier.weight(1f)) {
             Text(label, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            if (!subtitle.isNullOrEmpty()) Text(subtitle, color = palette.muted, fontSize = 12.sp, maxLines = 2)
+            if (!subtitle.isNullOrEmpty()) Text(subtitle, color = palette.muted, fontSize = 12.sp, maxLines = subtitleLines)
         }
+        Spacer(Modifier.width(10.dp))
         Box(
             Modifier.size(22.dp).clip(if (checkbox) RoundedCornerShape(6.dp) else CircleShape)
                 .background(if (selected) accent.color else Color.Transparent)
@@ -346,5 +356,34 @@ fun Chip(label: String, dot: Color? = null) {
     Row(Modifier.clip(RoundedCornerShape(8.dp)).background(palette.canvas).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (dot != null) CircleDot(dot, 7.dp)
         Text(label, color = palette.ink, fontSize = 12.sp)
+    }
+}
+
+/**
+ * A bottom sheet with a title, a close control and scrolling content, as tall
+ * as what it holds. While `closeEnabled` is false it stays up, so the answer
+ * to a request in flight has somewhere to land.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SheetScaffold(title: String, closeLabel: String, closeEnabled: Boolean = true, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val palette = LocalAccent.current.palette
+    val canClose by rememberUpdatedState(closeEnabled)
+    val confirm = remember { { value: SheetValue -> value != SheetValue.Hidden || canClose } }
+    ModalBottomSheet(
+        onDismissRequest = { if (canClose) onClose() }, containerColor = palette.surface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = confirm),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = palette.ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.weight(1f))
+            Icon(
+                Icons.Default.Close, contentDescription = closeLabel, tint = palette.muted,
+                modifier = Modifier.size(44.dp).alpha(if (closeEnabled) 1f else 0.4f).clickable(enabled = closeEnabled, onClick = onClose).padding(11.dp),
+            )
+        }
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 20.dp).padding(top = 4.dp, bottom = 30.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
+        )
     }
 }

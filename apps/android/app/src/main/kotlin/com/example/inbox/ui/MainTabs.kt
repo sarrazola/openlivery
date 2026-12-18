@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,10 +43,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.inbox.AppModel
@@ -133,12 +136,21 @@ fun MainTabs(model: AppModel, foreground: Boolean) {
 }
 
 @Composable
-fun SheetRow(icon: ImageVector?, label: String, danger: Boolean = false, leading: (@Composable () -> Unit)? = null, trailing: ImageVector? = null, onClick: () -> Unit) {
+fun SheetRow(
+    icon: ImageVector?, label: String, danger: Boolean = false, leading: (@Composable () -> Unit)? = null, trailing: ImageVector? = null,
+    subtitle: String? = null, enabled: Boolean = true, onClick: () -> Unit,
+) {
     val accent = LocalAccent.current
     val palette = accent.palette
-    Row(Modifier.fillMaxWidth().height(56.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).alpha(if (enabled) 1f else 0.5f).clickable(enabled = enabled, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         if (leading != null) leading() else if (icon != null) Icon(icon, null, tint = if (danger) palette.danger else accent.color, modifier = Modifier.size(22.dp))
-        Text(label, color = if (danger) palette.danger else palette.ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f).padding(vertical = if (subtitle.isNullOrEmpty()) 0.dp else 8.dp)) {
+            Text(label, color = if (danger) palette.danger else palette.ink, fontSize = 16.sp)
+            if (!subtitle.isNullOrEmpty()) Text(subtitle, color = palette.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
         if (trailing != null) Icon(trailing, null, tint = accent.color, modifier = Modifier.size(20.dp))
     }
 }

@@ -277,7 +277,16 @@ data class Contact(
     val conversationCount: Int = 0,
     val openCount: Int = 0,
     val lastActivityAt: String? = null,
-)
+    val blockedAt: String? = null,
+    /** Blocked on WhatsApp itself as well, not only inside the inbox. */
+    val hardBlocked: Boolean = false,
+) {
+    val isBlocked: Boolean get() = blockedAt != null
+}
+
+/** Whether a hard block can go through right now; the reason is `no_whatsapp_api` or `window_closed`. */
+@Serializable
+data class ContactBlockOptions(val hardAvailable: Boolean = false, val hardUnavailableReason: String? = null)
 
 @Serializable data class ContactCreate(val name: String? = null, val phone: String, val email: String? = null, val notes: String? = null)
 
@@ -336,6 +345,22 @@ data class Template(
 ) {
     val listId: String get() = "$name:$language"
 }
+
+@Serializable data class TemplateLocation(val latitude: Double, val longitude: Double, val name: String, val address: String)
+
+/** What sending an approved template needs. No defaults, so every key reaches the server. */
+@Serializable
+data class TemplateSend(
+    val name: String,
+    val language: String,
+    /** Body values in the order of the template's parameters. */
+    val variables: List<String>,
+    /** The header's variable, or the https link of its media. */
+    val headerValue: String,
+    val location: TemplateLocation?,
+    /** One slot per button; only the dynamic ones are read. */
+    val buttonValues: List<String>,
+)
 
 @Serializable
 data class DeviceRegistration(val token: String, val provider: String, val platform: String)

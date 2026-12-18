@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PersonAdd
@@ -153,6 +154,26 @@ class ContactsStore {
         finally { busy = false }
     }
 
+    /** A contact the server just changed: shown at once, in the detail and in its row. */
+    fun adopt(contact: Contact) {
+        selected = contact
+        items = items.map { if (it.id == contact.id) contact else it }
+    }
+
+    /** Lifts the block, the WhatsApp one included, and reads the contact's cases again: the open one was resolved. */
+    suspend fun unblock(server: String, session: Session) {
+        val current = selected ?: return
+        if (busy) return
+        busy = true; detailError = null
+        try {
+            val updated = PortalApi.setContactBlocked(server, session, current.id, blocked = false)
+            adopt(updated)
+            open(updated, server, session)
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { detailError = message(e, ContactsStrings.current.blockFailed) }
+        finally { busy = false }
+    }
+
     companion object { const val PAGE = 40 }
 }
 
@@ -207,7 +228,10 @@ fun ContactsScreen(model: AppModel) {
                         Avatar(store.name(contact), fontSize = 20)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(store.name(contact), color = palette.ink, fontWeight = FontWeight.SemiBold)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(store.name(contact), color = palette.ink, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                                BlockedBadge(contact)
+                            }
                             val line = listOfNotNull(contact.phone?.let { DialCodes.format(it) }, contact.email).filter { it.isNotEmpty() }.joinToString(" · ")
                             if (line.isNotEmpty()) Text(line, color = palette.muted, fontSize = 12.sp, maxLines = 1)
                             Text("${contact.conversationCount} ${if (contact.conversationCount == 1) cs.conversation else cs.conversations}" + (if (contact.openCount > 0) " · ${contact.openCount} ${if (contact.openCount == 1) cs.openCase else cs.openCases}" else ""), color = palette.muted, fontSize = 12.sp)
@@ -232,6 +256,8 @@ private fun ContactPanel(model: AppModel, store: ContactsStore, panel: String, o
     val server = model.server
     val scope = rememberCoroutineScope()
     val selected = store.selected
+    val canManage = session.has("contacts.manage")
+    var blocking by remember { mutableStateOf("") }   // "", block, upgrade
     val nested = panel == "edit" || panel == "start" || panel == "tags"
     val title = when (panel) { "new" -> cs.newContact; "edit" -> cs.edit; "start" -> cs.start; "tags" -> cs.editTags; else -> selected?.let { store.name(it) } ?: "" }
     BackHandler { if (!store.busy) { if (nested) { store.detailError = null; onPanel("contact") } else onClose() } }
@@ -251,6 +277,7 @@ private fun ContactPanel(model: AppModel, store: ContactsStore, panel: String, o
                     Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Avatar(store.name(contact), 80.dp, 28.dp, 34)
                         Text(store.name(contact), color = palette.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        BlockedBadge(contact)
                         contact.phone?.takeIf { it.isNotEmpty() }?.let { Text(DialCodes.format(it), color = palette.muted) }
                         contact.email?.takeIf { it.isNotEmpty() }?.let { Text(it, color = palette.muted) }
                     }
@@ -260,6 +287,15 @@ private fun ContactPanel(model: AppModel, store: ContactsStore, panel: String, o
                     }
                     if (contact.phone.isNullOrEmpty()) Text(cs.noPhone, color = palette.muted, fontSize = 13.sp)
                     if (!store.detailLoading && !contact.phone.isNullOrEmpty() && store.channels.isEmpty()) Text(cs.noLine, color = palette.muted, fontSize = 13.sp)
+                    if (canManage) {
+                        val ready = !store.detailLoading && !store.busy
+                        if (!contact.isBlocked) SheetRow(Icons.Default.Block, cs.block, danger = true, enabled = ready) { store.detailError = null; blocking = "block" }
+                        else {
+                            SheetRow(Icons.Default.Block, cs.unblock, enabled = ready) { scope.launch { store.unblock(server, session) } }
+                            // A soft block can be taken further; the sheet says whether WhatsApp will accept it.
+                            if (!contact.hardBlocked) SheetRow(Icons.Default.Block, cs.blockOnWhatsapp, danger = true, enabled = ready) { store.detailError = null; blocking = "upgrade" }
+                        }
+                    }
                     Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         SectionTitle(cs.tags, Modifier.weight(1f))
                         Text(cs.editTags, color = accent.color, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.clickable(enabled = !store.detailLoading && !store.busy) { store.detailError = null; onPanel("tags") })
@@ -290,6 +326,14 @@ private fun ContactPanel(model: AppModel, store: ContactsStore, panel: String, o
                     Spacer(Modifier.height(30.dp))
                 }
             }
+        }
+    }
+    if (blocking.isNotEmpty() && selected != null) {
+        BlockContactSheet(server, session, selected.id, store.name(selected), upgrade = blocking == "upgrade", onExpired = { model.expireSession() }, onClose = { blocking = "" }) { updated ->
+            blocking = ""
+            store.adopt(updated)
+            // Blocking moves the contact's open cases out of the inbox, so its history is read again.
+            scope.launch { store.open(updated, server, session) }
         }
     }
 }
