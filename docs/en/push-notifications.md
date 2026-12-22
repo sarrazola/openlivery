@@ -94,6 +94,12 @@ register_provider("my-service", send_via_my_service)
 Then set `PUSH_PROVIDER=my-service`. Registering an existing name replaces it,
 so you can also override a built-in without a fork.
 
+When your service says a device no longer exists (the app was uninstalled, or
+the token was replaced), append its token to `notification.gone`. The server
+then drops that device from the registry instead of trying it on every message;
+the app registers again the next time it opens. Leave passing failures out of
+it.
+
 Device rows remember which provider issued their token, and tokens from a
 provider you are no longer using are skipped rather than sent somewhere they
 cannot arrive. After switching providers, apps re-register on their next launch.

@@ -99,6 +99,11 @@ Después pon `PUSH_PROVIDER=my-service`. Registrar un nombre que ya existe lo
 reemplaza, así que también puedes sustituir uno de los incluidos sin hacer un
 fork.
 
+Cuando tu servicio diga que un dispositivo ya no existe (desinstalaron la app, o
+el token cambió), agrega su token a `notification.gone`. El servidor lo quita
+del registro en vez de intentarlo con cada mensaje; la app se registra de nuevo
+la próxima vez que se abra. No incluyas ahí los fallos pasajeros.
+
 Las filas de dispositivos recuerdan qué proveedor emitió su token, y los tokens
 de un proveedor que ya no usas se saltan en vez de enviarse a un sitio donde no
 pueden llegar. Después de cambiar de proveedor, las apps se vuelven a registrar

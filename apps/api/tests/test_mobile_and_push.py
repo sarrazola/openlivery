@@ -340,6 +340,88 @@ def test_tokens_from_another_provider_are_skipped(authenticated_client: TestClie
         db.close()
 
 
+def _registered_phones(client: TestClient, monkeypatch, provider, tokens):
+    """A client whose phones are registered with a provider made up for the test."""
+    from app.config import get_settings
+
+    customer = _client_with_portal(client)
+    monkeypatch.setitem(notifications._PROVIDERS, "test-push", provider)
+    monkeypatch.setattr(get_settings(), "push_provider", "test-push", raising=False)
+    session = _sign_in(client, "owner@barberco.com", "legacy-portal-pw").json()["token"]
+    headers = {"Authorization": f"Bearer {session}"}
+    for token in tokens:
+        body = {"token": token, "provider": "test-push", "platform": "android"}
+        assert client.post("/api/mobile/devices", json=body, headers=headers).status_code == 200
+    return customer["id"], headers
+
+
+def _notify(client_id):
+    """Ring every phone of the client; returns the tokens left in the registry."""
+    import asyncio
+
+    from app.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        devices = notifications.devices_for_client(db, client_id)
+        asyncio.run(notifications.notify_devices(notifications.Notification("Marta", "Hi", devices), db))
+        return {d.token for d in notifications.devices_for_client(db, client_id)}
+    finally:
+        db.close()
+
+
+def test_a_phone_the_provider_declares_gone_is_not_tried_again(authenticated_client: TestClient, monkeypatch):
+    tried = []
+
+    async def provider(notification):
+        tried.append(sorted(d.token for d in notification.devices))
+        notification.gone += [d.token for d in notification.devices if d.token == "gone-phone"]
+        return 1
+
+    cid, headers = _registered_phones(authenticated_client, monkeypatch, provider, ["good-phone", "gone-phone"])
+    assert _notify(cid) == {"good-phone"}
+    assert _notify(cid) == {"good-phone"}
+    assert tried == [["gone-phone", "good-phone"], ["good-phone"]]
+
+    # Opening the app again registers it again: gone is not a ban.
+    authenticated_client.post(
+        "/api/mobile/devices",
+        json={"token": "gone-phone", "provider": "test-push", "platform": "android"},
+        headers=headers,
+    )
+    _notify(cid)
+    assert tried[-1] == ["gone-phone", "good-phone"]
+
+
+def test_a_failed_delivery_forgets_nobody(authenticated_client: TestClient, monkeypatch):
+    """A provider that is down says nothing about the phones."""
+
+    async def provider(_notification):
+        raise RuntimeError("the provider is down")
+
+    cid, _headers = _registered_phones(authenticated_client, monkeypatch, provider, ["good-phone"])
+    assert _notify(cid) == {"good-phone"}
+
+
+def test_a_provider_can_only_drop_devices_it_was_given(authenticated_client: TestClient, monkeypatch):
+    async def provider(notification):
+        notification.gone.append("other-phone")
+        return len(notification.devices)
+
+    cid, _headers = _registered_phones(authenticated_client, monkeypatch, provider, ["good-phone", "other-phone"])
+    import asyncio
+
+    from app.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        only = [d for d in notifications.devices_for_client(db, cid) if d.token == "good-phone"]
+        asyncio.run(notifications.notify_devices(notifications.Notification("Marta", "Hi", only), db))
+        assert {d.token for d in notifications.devices_for_client(db, cid)} == {"good-phone", "other-phone"}
+    finally:
+        db.close()
+
+
 def test_replies_are_signed_by_the_person_not_the_business(authenticated_client: TestClient):
     """And never by their e-mail, which the customer would see."""
     client = authenticated_client

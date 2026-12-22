@@ -82,6 +82,11 @@ class Notification:
     devices: list[Device]
     # Enough for the app to open straight into the right conversation.
     data: dict[str, Any] = field(default_factory=dict)
+    # Tokens the provider reports as gone for good: the app was uninstalled or
+    # the token replaced. The provider fills it in, and those rows leave the
+    # registry. A passing failure does not belong here: a phone that is dropped
+    # stays silent until its app opens and registers again.
+    gone: list[str] = field(default_factory=list)
 
 
 # A provider returns how many devices it accepted; 0 means nothing was sent.
@@ -219,8 +224,9 @@ async def notify_devices(notification: Notification, db: Session | None = None) 
     """Hand a notification to whoever reaches each device. Never raises.
 
     Browser subscriptions go straight to their push service; everything else
-    goes to the configured provider. ``db`` lets a subscription the push
-    service declared gone be dropped from the registry on the spot.
+    goes to the configured provider. ``db`` lets a device that either of them
+    declared gone be dropped from the registry on the spot, so it is not tried
+    again on every message.
     """
     if not notification.devices:
         return 0
@@ -236,10 +242,15 @@ async def notify_devices(notification: Notification, db: Session | None = None) 
             logger.warning("web push delivery failed: %s", exc)
     if others:
         provider = _PROVIDERS[configured_provider()]
+        outgoing = Notification(notification.title, notification.body, others, notification.data)
         try:
-            sent += await provider(Notification(notification.title, notification.body, others, notification.data))
+            sent += await provider(outgoing)
         except Exception as exc:  # noqa: BLE001 - delivery must never break the caller
             logger.warning("push delivery failed: %s", exc)
+        # Only devices of this notification: a provider cannot drop anyone else's.
+        gone = {d.token for d in others}.intersection(outgoing.gone)
+        if gone and db is not None:
+            webpush.forget(db, list(gone))
     return sent
 
 
