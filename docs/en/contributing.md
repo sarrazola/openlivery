@@ -124,7 +124,8 @@ changing their shape is a breaking change and gets a line in the changelog:
 - `app.services.usage.register_usage_hook(fn)`: sees every usage record as it
   is written, inside the caller's session; it cannot fail the reply.
 - `app.services.notifications.register_provider(name, fn)`: delivers push
-  notifications; `PUSH_PROVIDER` selects one.
+  notifications; `PUSH_PROVIDER` selects one. Tokens it appends to
+  `notification.gone` leave the device registry.
 - `apps/web/lib/extensions/agent-tools.tsx`: keeps deployment-managed tools out
   of the agent editor's custom list and renders a section under it. Replaced at
   build time.

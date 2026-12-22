@@ -290,7 +290,7 @@ async def deliver(payload: dict[str, Any], tokens: list[str], db=None) -> tuple[
 
 
 def forget(db, tokens: list[str]) -> None:
-    """Delete registry rows for subscriptions that no longer exist."""
+    """Delete registry rows for browsers or phones that no longer exist."""
     from sqlalchemy import delete
 
     from ..models import PushDevice
@@ -299,5 +299,5 @@ def forget(db, tokens: list[str]) -> None:
         db.execute(delete(PushDevice).where(PushDevice.token.in_(tokens)))
         db.commit()
     except Exception as exc:  # noqa: BLE001 - housekeeping must not break delivery
-        logger.warning("web push: could not drop gone subscriptions: %s", exc)
+        logger.warning("push: could not drop gone devices: %s", exc)
         db.rollback()

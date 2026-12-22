@@ -107,7 +107,8 @@ changelog:
 - `app.services.usage.register_usage_hook(fn)`: ve cada registro de uso al
   escribirse, dentro de la sesión de quien lo escribe; no puede fallar la respuesta.
 - `app.services.notifications.register_provider(name, fn)`: entrega
-  notificaciones push; `PUSH_PROVIDER` elige una.
+  notificaciones push; `PUSH_PROVIDER` elige una. Los tokens que agregue a
+  `notification.gone` salen del registro de dispositivos.
 - `apps/web/lib/extensions/agent-tools.tsx`: deja fuera de la lista de
   herramientas propias las que gestiona el despliegue y muestra una sección
   debajo. Se reemplaza al construir.
