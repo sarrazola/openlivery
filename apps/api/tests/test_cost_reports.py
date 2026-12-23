@@ -5,6 +5,7 @@ did not), then rolled up by client, agent, model and day."""
 from datetime import date, timedelta
 from unittest.mock import AsyncMock
 
+import pytest
 from fastapi.testclient import TestClient
 
 from conftest import TestingSession
@@ -113,6 +114,20 @@ def test_replies_can_be_ordered_by_a_column(authenticated_client: TestClient, mo
     # The export follows the order on screen.
     rows = client.get(f"/api/reports/replies?{_period()}&sort=input_tokens&order=asc&format=csv").text.strip().splitlines()[1:]
     assert [row.split(",")[9] for row in rows] == ["100", "200", "300"]
+
+
+def test_the_vendor_cost_is_added_only_on_a_vendor_key():
+    """On router credit the vendor's cost is what the charge covers; on the
+    account's own vendor key it comes on top of the router's fee."""
+    def cost(**usage):
+        return ai_service.read_usage({"usage": {"prompt_tokens": 10, "completion_tokens": 5, **usage}}).cost_usd
+
+    vendor = {"cost_details": {"upstream_inference_cost": 0.002}}
+    assert cost(cost=0.002, is_byok=False, **vendor) == 0.002
+    assert cost(cost=0, is_byok=True, **vendor) == 0.002
+    assert cost(cost=0.0001, is_byok=True, **vendor) == pytest.approx(0.0021)
+    assert cost(cost=0.002) == 0.002  # no vendor figure at all
+    assert cost(cost=0, is_byok=False, cost_details={"upstream_inference_cost": 0}) == 0  # a free model
 
 
 def test_media_calls_are_recorded_against_the_conversation(authenticated_client: TestClient, monkeypatch):

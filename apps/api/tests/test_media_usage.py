@@ -104,6 +104,20 @@ def test_reconcile_fills_cost_and_vendor_from_the_generation_record(monkeypatch,
         assert float(record.cost_usd) == 0.000231 and record.served_by == "OpenAI"
 
 
+def test_reconcile_counts_a_call_on_router_credit_once(monkeypatch, unpriced_record):
+    """Without a vendor key of its own, the vendor's cost is inside the charge."""
+    async def sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(usage.asyncio, "sleep", sleep)
+    _GenerationClient.calls = 0
+    client = _GenerationClient(1, {"total_cost": 0.000231, "upstream_inference_cost": 0.000231, "provider_name": "OpenAI", "is_byok": False})
+    monkeypatch.setattr(usage.httpx, "AsyncClient", lambda timeout: client)
+    asyncio.run(usage.reconcile_generation(unpriced_record, "https://openrouter.ai/api/v1", "key", "gen-stt-1"))
+    with TestingSession() as db:
+        assert float(db.get(UsageRecord, unpriced_record).cost_usd) == 0.000231
+
+
 def test_reconcile_gives_up_and_leaves_the_row_unpriced(monkeypatch, unpriced_record):
     async def sleep(_seconds):
         return None

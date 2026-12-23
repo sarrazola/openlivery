@@ -22,6 +22,7 @@ Docker stack; run `alembic upgrade head` on local setups).
 
 ### Fixed
 
+- **Replies reported at twice their cost.** For a call paid with OpenRouter credit, OpenRouter reports its charge and also the vendor's cost that charge covers, and Reports added the two. They are now added only when the call ran on a vendor key connected to the OpenRouter account, where the vendor bills separately. Replies already recorded keep the figure they have.
 - **Uninstalled phones were notified forever.** A push provider had no way to say that a device no longer exists, so its row stayed in the registry and was tried on every message. A provider can now append those tokens to `notification.gone` and the server drops them, as it already did for browsers; the app registers again the next time it opens. See [push notifications](docs/en/push-notifications.md#your-own-provider).
 - **The agent's Playground showed the conversation back to front.** The customer's messages sat on the right and the agent's on the left. What the business sent, agent or person, is now on the right, as in the inbox and the portal.
 - **Buttons squeezed by the text beside them.** An icon button in a row with a long text shrank to an uneven width, the action of a panel header wrapped its label onto two lines in a narrow window, and the add button of an agent's files to send sat above the fields it belongs to.

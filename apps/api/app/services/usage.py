@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..database import new_session
 from ..models import Conversation, Message, UsageRecord, new_uuid
-from .ai import Completion, auth_headers
+from .ai import Completion, auth_headers, call_cost
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +134,7 @@ async def reconcile_generation(record_id: uuid.UUID, base_url: str, api_key: str
             if record is None:
                 # The request that made it has not committed yet; try again later.
                 continue
-            record.cost_usd = float(total or 0) + float(upstream or 0)
+            record.cost_usd = call_cost(total, upstream, stats.get("is_byok"))
             served_by = str(stats.get("provider_name") or "")
             if served_by:
                 record.served_by = served_by[:60]

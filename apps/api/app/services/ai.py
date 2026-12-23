@@ -240,12 +240,25 @@ def completion_from(text: str, usage: Usage, data: dict, tool_calls: list[dict] 
     )
 
 
+def call_cost(charged, upstream, is_byok) -> float:
+    """The real cost of a call, in USD.
+
+    ``upstream`` is what the vendor charged. On a vendor key the account
+    brought itself it comes on top of what the router charged (nothing, or its
+    fee). On the router's own keys it is what ``charged`` already covers, and
+    adding it would count the call twice.
+    """
+    if is_byok or not charged:
+        return float(charged or 0) + float(upstream or 0)
+    return float(charged)
+
+
 def read_usage(data: dict) -> Usage:
     """The usage block of a chat completion, cost included.
 
-    OpenRouter reports ``cost`` (what it charges) and, for requests served
-    through a key the account brought itself, ``upstream_inference_cost`` (what
-    the vendor charged). The real cost of the call is the two together.
+    OpenRouter reports ``cost`` (what it charges) and
+    ``upstream_inference_cost`` (what the vendor charged); ``call_cost`` tells
+    when the second is part of the first.
     """
     usage = data.get("usage") or {}
     prompt_details = usage.get("prompt_tokens_details") or {}
@@ -253,7 +266,7 @@ def read_usage(data: dict) -> Usage:
     cost_details = usage.get("cost_details") or {}
     cost = usage.get("cost")
     upstream = cost_details.get("upstream_inference_cost")
-    cost_usd = None if cost is None and upstream is None else float(cost or 0) + float(upstream or 0)
+    cost_usd = None if cost is None and upstream is None else call_cost(cost, upstream, usage.get("is_byok"))
     if not cost and upstream is None:
         # Nothing charged by the router and no vendor charge reported: served
         # through the account's own vendor key (speech-to-text reports it this
