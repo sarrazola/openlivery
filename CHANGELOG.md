@@ -22,6 +22,8 @@ Docker stack; run `alembic upgrade head` on local setups).
 
 ### Fixed
 
+- **Signed out in the middle of work.** A session ended exactly seven days after sign-in, however much it was used. In the browser it now renews itself while it is used, in the agency app and in the client portal, and ends after 30 days without use. `ACCESS_TOKEN_MINUTES` is now that idle time and its default is `43200`; an install that sets it keeps its own value, so raise it to get the 30 days. The native apps keep the token they got at sign-in, which now lasts 30 days.
+- **One portal signing out another.** All the portals of a host shared one cookie, so signing in to a second one ended the first. Each portal now has its own, and sessions already open carry over.
 - **Replies reported at twice their cost.** For a call paid with OpenRouter credit, OpenRouter reports its charge and also the vendor's cost that charge covers, and Reports added the two. They are now added only when the call ran on a vendor key connected to the OpenRouter account, where the vendor bills separately. Replies already recorded keep the figure they have.
 - **Uninstalled phones were notified forever.** A push provider had no way to say that a device no longer exists, so its row stayed in the registry and was tried on every message. A provider can now append those tokens to `notification.gone` and the server drops them, as it already did for browsers; the app registers again the next time it opens. See [push notifications](docs/en/push-notifications.md#your-own-provider).
 - **The agent's Playground showed the conversation back to front.** The customer's messages sat on the right and the agent's on the left. What the business sent, agent or person, is now on the right, as in the inbox and the portal.

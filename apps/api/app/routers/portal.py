@@ -2,6 +2,7 @@ import asyncio
 import logging
 import uuid
 from datetime import date, datetime, time, timedelta, timezone
+from typing import NamedTuple
 
 import csv
 import io
@@ -14,7 +15,6 @@ from starlette.concurrency import run_in_threadpool
 
 from pydantic import BaseModel, Field
 
-from ..config import get_settings
 from ..database import get_db, new_session
 from ..models import Agency, Agent, CannedResponse, Client, Contact, ContactTag, ContactTagLink, Conversation, Message, PortalUser, PushDevice, Team, WhatsAppChannel, WhatsAppCloudChannel, now_utc
 from ..portal_permissions import CANNED_MANAGE, CONTACTS_MANAGE, INBOX_DELETE, REPORTS_VIEW, TAGS_MANAGE, TEAMS_MANAGE, TEMPLATES_MANAGE, has_permission, permissions_for
@@ -74,7 +74,8 @@ from ..schemas import (
     TeamOut,
     TeamUpsert,
 )
-from ..security import create_portal_token, decode_portal_token, verify_password
+from ..security import decode_portal_token, renewal_due, verify_password
+from ..sessions import end_portal_session, start_portal_session
 from ..services import channel_accounts
 from ..services.capture import field_definitions
 from ..services.contact_blocks import hard_block_unavailable, lift_hard_block, place_hard_block
@@ -126,18 +127,34 @@ def _public_client(db: Session, slug: str) -> Client:
     return client
 
 
-def _portal_client(
-    slug: str,
+class PortalCredential(NamedTuple):
+    token: str | None
+    from_cookie: bool
+
+
+async def _portal_credential(
+    portal_session: str | None = Cookie(default=None),
     portal_access_token: str | None = Cookie(default=None),
     authorization: str | None = Header(default=None),
-    db: Session = Depends(get_db),
-) -> Client:
+) -> PortalCredential:
     # The browser portal carries the session in an httpOnly cookie. Native
     # clients cannot rely on cookie persistence across restarts, so the same
     # token is also accepted as a bearer credential.
-    token = portal_access_token
-    if not token and authorization and authorization.lower().startswith("bearer "):
-        token = authorization[7:].strip()
+    cookie = portal_session or portal_access_token
+    if cookie:
+        return PortalCredential(cookie, True)
+    if authorization and authorization.lower().startswith("bearer "):
+        return PortalCredential(authorization[7:].strip() or None, False)
+    return PortalCredential(None, False)
+
+
+def _portal_client(
+    slug: str,
+    credential: PortalCredential = Depends(_portal_credential),
+    db: Session = Depends(get_db),
+    response: Response = None,  # type: ignore[assignment]  # injected; absent when called directly
+) -> Client:
+    token = credential.token
     if not token:
         raise HTTPException(status_code=401, detail="Sign in to the portal")
     payload = decode_portal_token(token)
@@ -159,12 +176,13 @@ def _portal_client(
             user = None
         if not user or not user.is_active or user.client_id != client.id:
             raise HTTPException(status_code=401, detail="This account is no longer active")
+    if response is not None and credential.from_cookie and renewal_due(token):
+        start_portal_session(response, str(client.id), slug, payload.get("pu"))
     return client
 
 
 def _portal_user(
-    portal_access_token: str | None = Cookie(default=None),
-    authorization: str | None = Header(default=None),
+    credential: PortalCredential = Depends(_portal_credential),
     db: Session = Depends(get_db),
 ) -> PortalUser | None:
     """The person behind the session, when the token names one.
@@ -173,10 +191,7 @@ def _portal_user(
     working for reading. Anything that needs to know who acted should depend on
     this and treat None as "the business itself".
     """
-    token = portal_access_token
-    if not token and authorization and authorization.lower().startswith("bearer "):
-        token = authorization[7:].strip()
-    payload = decode_portal_token(token) if token else None
+    payload = decode_portal_token(credential.token) if credential.token else None
     raw_user = (payload or {}).get("pu")
     if not raw_user:
         return None
@@ -313,18 +328,7 @@ def portal_login(slug: str, payload: PortalLoginRequest, response: Response, db:
     )
     if not portal_user or not verify_password(payload.password, portal_user.password_hash):
         raise HTTPException(status_code=401, detail="Incorrect email or password")
-    settings = get_settings()
-    response.set_cookie(
-        key="portal_access_token",
-        value=create_portal_token(
-            str(client.id), client.portal_slug, str(portal_user.id) if portal_user else None
-        ),
-        httponly=True,
-        secure=settings.cookie_secure,
-        samesite=settings.cookie_samesite,
-        max_age=settings.access_token_minutes * 60,
-        path="/",
-    )
+    start_portal_session(response, str(client.id), client.portal_slug, str(portal_user.id))
     agency = db.get(Agency, client.agency_id)
     return {
         "client_id": client.id,
@@ -340,8 +344,8 @@ def portal_login(slug: str, payload: PortalLoginRequest, response: Response, db:
 
 
 @router.post("/{slug}/logout", status_code=status.HTTP_204_NO_CONTENT)
-def portal_logout(response: Response):
-    response.delete_cookie("portal_access_token", path="/")
+def portal_logout(slug: str, response: Response):
+    end_portal_session(response, slug)
 
 
 @router.get("/{slug}/me", response_model=PortalSessionOut)
@@ -2211,15 +2215,14 @@ async def portal_attachment(
     conversation_id: uuid.UUID,
     attachment_id: uuid.UUID,
     playback_format: str | None = Query(default=None, alias="format", pattern="^m4a$"),
-    portal_access_token: str | None = Cookie(default=None),
-    authorization: str | None = Header(default=None),
+    credential: PortalCredential = Depends(_portal_credential),
     db: Session = Depends(get_db),
 ):
     def load_attachment():
         # Keep authentication and reads in one worker, so no connection is held
         # between worker invocations when concurrent downloads fill the pool.
         try:
-            client = _portal_client(slug, portal_access_token, authorization, db)
+            client = _portal_client(slug, credential, db)
             conversation = db.scalar(select(Conversation).where(
                 Conversation.id == conversation_id, Conversation.client_id == client.id,
             ))

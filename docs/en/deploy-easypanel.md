@@ -38,7 +38,7 @@ cookie values.
 | `WHATSAPP_BRIDGE_TOKEN` | Shared secret used by the API and bridge. |
 | `FRONTEND_URL` | Public HTTPS origin. |
 | `OPENLIVERY_VERSION` | One published tag for all three application images; defaults to `latest`. Prefer a release tag or `sha-<short-commit>` for repeatable upgrades. |
-| `ACCESS_TOKEN_MINUTES` | Optional session lifetime; defaults to `10080`. |
+| `ACCESS_TOKEN_MINUTES` | Optional: how long a session lasts without being used, in minutes; defaults to `43200` (30 days). |
 
 The template supplies internal database and bridge URLs. OpenLivery uses backend
 JWT sessions; it does not require NextAuth variables or a Redis service. The

@@ -14,7 +14,9 @@ class Settings(BaseSettings):
     secret_key: str = "dev-local-change-this-key-please"
     encryption_key: str = "dev-local-change-this-key-too"
     frontend_url: str = "http://localhost:3000"
-    access_token_minutes: int = 60 * 24 * 7
+    # How long a browser session lasts without being used; using it renews it
+    # (app.sessions).
+    access_token_minutes: int = 60 * 24 * 30
     # Session cookie flags. Defaults suit local HTTP; set cookie_secure=true (and
     # cookie_samesite=none when the frontend and API are on different sites)
     # behind HTTPS in production.

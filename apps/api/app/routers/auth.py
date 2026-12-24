@@ -2,30 +2,17 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from ..config import get_settings
 from ..database import get_db
 from ..deps import get_current_user
 from ..models import Agency, User
 from ..ratelimit import login_rate_limit
 from ..schemas import LoginRequest, RegisterRequest, UserOut
-from ..security import create_access_token, hash_password, verify_password
+from ..security import hash_password, verify_password
+from ..sessions import end_agency_session, start_agency_session
 from ..slugs import unique_slug
 
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
-
-
-def _set_session_cookie(response: Response, user: User) -> None:
-    settings = get_settings()
-    response.set_cookie(
-        key="access_token",
-        value=create_access_token(str(user.id)),
-        httponly=True,
-        secure=settings.cookie_secure,
-        samesite=settings.cookie_samesite,
-        max_age=settings.access_token_minutes * 60,
-        path="/",
-    )
 
 
 def _registration_open(db: Session) -> bool:
@@ -73,7 +60,7 @@ def register(payload: RegisterRequest, response: Response, db: Session = Depends
     db.add(user)
     db.commit()
     db.refresh(user)
-    _set_session_cookie(response, user)
+    start_agency_session(response, str(user.id))
     return user
 
 
@@ -82,13 +69,13 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
     user = db.scalar(select(User).where(User.email == payload.email.lower()))
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Incorrect email or password")
-    _set_session_cookie(response, user)
+    start_agency_session(response, str(user.id))
     return user
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(response: Response):
-    response.delete_cookie("access_token", path="/")
+    end_agency_session(response)
 
 
 @router.get("/me", response_model=UserOut)

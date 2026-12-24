@@ -243,7 +243,7 @@ that client's portal. The portal must be **published** for the domain to serve.
 | `NEXT_PUBLIC_API_URL` | Browser / frontend build | Leave empty (default): the browser calls the API through the gateway with relative `/api`. Set it only to point the frontend at an API on a separate origin (baked at build time). |
 | `COOKIE_SECURE` | Backend | `true` behind HTTPS so the session cookie is only sent over TLS. |
 | `COOKIE_SAMESITE` | Backend | `lax` (default); `none` when the frontend and API are on different sites (requires `COOKIE_SECURE=true`). |
-| `ACCESS_TOKEN_MINUTES` | Backend | Session lifetime. |
+| `ACCESS_TOKEN_MINUTES` | Backend | How long a session lasts without being used, in minutes. |
 | `WHATSAPP_LOG_LEVEL` | Bridge | Log level; `silent` avoids exposing sensitive data. |
 | `API_PORT`, `WEB_PORT`, `DB_PORT` | Host | Host ports (defaults `8000` / `3000` / `5432`). |
 | `BIND_HOST` | Host | Bind address: `127.0.0.1` (local) or `0.0.0.0` (expose directly). |

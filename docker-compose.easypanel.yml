@@ -28,7 +28,7 @@ services:
       FRONTEND_URL: ${FRONTEND_URL:?Set FRONTEND_URL to the public HTTPS origin}
       COOKIE_SECURE: "true"
       COOKIE_SAMESITE: lax
-      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-10080}
+      ACCESS_TOKEN_MINUTES: ${ACCESS_TOKEN_MINUTES:-43200}
       STORAGE_DIR: /app/backend/storage
     volumes:
       - backend_storage:/app/backend/storage
