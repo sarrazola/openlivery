@@ -26,7 +26,7 @@ bridge_token=$(openssl rand -hex 32)
   echo "WHATSAPP_BRIDGE_TOKEN=$bridge_token"
   echo
   echo "FRONTEND_URL=http://localhost:3000"
-  echo "ACCESS_TOKEN_MINUTES=10080"
+  echo "ACCESS_TOKEN_MINUTES=43200"
   echo "WHATSAPP_LOG_LEVEL=silent"
   echo "COOKIE_SECURE=false"
   echo "COOKIE_SAMESITE=lax"

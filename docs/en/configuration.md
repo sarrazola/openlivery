@@ -23,7 +23,7 @@ For a non-Docker local setup, the same variables go in a `.env` at the repo root
 | `DATABASE_URL` | SQLAlchemy connection string. In Docker it is assembled from `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` pointing at the `db` service | local Postgres |
 | `SECRET_KEY` | Signs the JWT session tokens. Rotating it logs everyone out | dev placeholder |
 | `ENCRYPTION_KEY` | Encrypts AI API keys and WhatsApp session state before they hit the database | dev placeholder |
-| `ACCESS_TOKEN_MINUTES` | Session lifetime | `10080` (7 days) |
+| `ACCESS_TOKEN_MINUTES` | How long a browser session lasts without being used, in minutes. Using it renews it | `43200` (30 days) |
 | `COOKIE_SECURE` | Send the session cookie only over HTTPS. Set `true` in production | `false` |
 | `COOKIE_SAMESITE` | Cookie SameSite policy. Use `none` when the frontend and API are on different sites (requires `COOKIE_SECURE=true`) | `lax` |
 | `RATE_LIMIT_ENABLED` | Per-IP rate limiting on public endpoints (auth, portal login, widget) | `true` |

@@ -11,6 +11,7 @@ from app.config import Settings
 from app.main import app
 from app.models import Agency, User
 from app.routers import auth
+from app import sessions
 from conftest import TestingSession, login_legacy_owner, test_engine
 
 
@@ -24,7 +25,7 @@ def owner(index):
 def test_removed_registration_setting_cannot_reopen_setup(client, monkeypatch):
     monkeypatch.setenv("ALLOW_MULTI_AGENCY", "true")
     settings = Settings(_env_file=None)
-    monkeypatch.setattr(auth, "get_settings", lambda: settings)
+    monkeypatch.setattr(sessions, "get_settings", lambda: settings)
     assert client.post("/api/auth/register", json=owner(1)).status_code == 201
     assert client.get("/api/auth/status").json() == {"needs_setup": False, "registration_open": False}
     assert client.post("/api/auth/register", json=owner(2)).status_code == 403

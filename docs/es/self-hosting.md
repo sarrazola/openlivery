@@ -240,7 +240,7 @@ copia `.env.docker.example` a `.env.docker` y reemplaza cada `CHANGE_*`.
 | `NEXT_PUBLIC_API_URL` | Navegador / build del frontend | Déjala vacía (por defecto): el navegador llama a la API por el gateway con un `/api` relativo. Ponla solo para apuntar el frontend a una API en otro origen (se fija en tiempo de build). |
 | `COOKIE_SECURE` | Backend | `true` detrás de HTTPS, para que la cookie de sesión solo viaje por TLS. |
 | `COOKIE_SAMESITE` | Backend | `lax` (por defecto); `none` cuando frontend y API están en sitios distintos (exige `COOKIE_SECURE=true`). |
-| `ACCESS_TOKEN_MINUTES` | Backend | Duración de la sesión. |
+| `ACCESS_TOKEN_MINUTES` | Backend | Cuánto dura una sesión sin usarse, en minutos. |
 | `WHATSAPP_LOG_LEVEL` | Puente | Nivel de log; `silent` evita exponer datos sensibles. |
 | `API_PORT`, `WEB_PORT`, `DB_PORT` | Host | Puertos del host (por defecto `8000` / `3000` / `5432`). |
 | `BIND_HOST` | Host | Dirección de escucha: `127.0.0.1` (local) o `0.0.0.0` (exposición directa). |

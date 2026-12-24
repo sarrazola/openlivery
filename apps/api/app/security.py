@@ -31,6 +31,23 @@ def decode_access_token(token: str) -> str | None:
         return None
 
 
+def renewal_due(token: str) -> bool:
+    """Whether a valid token has aged enough to be replaced by a new one.
+
+    Its age is read from what is left of it, so tokens issued under a shorter
+    lifetime count as aged too. Once a day is enough to keep a session in use
+    alive, without a new cookie on every request.
+    """
+    try:
+        payload = jwt.decode(token, get_settings().secret_key, algorithms=["HS256"])
+        expires = datetime.fromtimestamp(payload["exp"], timezone.utc)
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+        return False
+    lifetime = timedelta(minutes=get_settings().access_token_minutes)
+    age = lifetime - (expires - datetime.now(timezone.utc))
+    return age >= min(timedelta(days=1), lifetime / 2)
+
+
 def create_portal_token(client_id: str, portal_slug: str, portal_user_id: str | None = None) -> str:
     """Session for a client's portal.
 
