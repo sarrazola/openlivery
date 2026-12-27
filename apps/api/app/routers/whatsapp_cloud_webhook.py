@@ -21,6 +21,7 @@ from ..database import get_db
 from ..models import Conversation, Message, WhatsAppCloudChannel, now_utc
 from ..ratelimit import whatsapp_cloud_webhook_rate_limit
 from ..security import decrypt_secret
+from ..services.whatsapp import mark_send_failed
 from ..services.whatsapp_cloud import fetch_media, send_text
 from ..services.whatsapp_format import markdown_to_whatsapp
 from ..services.whatsapp_inbound import InboundMessage, process_inbound, send_reply_attachments
@@ -317,6 +318,7 @@ async def handle_message(
                 context_message_id=result.quote_external_id,
             )
         except HTTPException as exc:
+            mark_send_failed(db, result.outbound_message_id, exc)
             channel.last_error = f"The reply could not be sent: {exc.detail}"
             channel.updated_at = now_utc()
             db.commit()

@@ -2,7 +2,8 @@
 from datetime import timedelta
 import logging
 
-from sqlalchemy import or_, select
+from fastapi import HTTPException
+from sqlalchemy import func, or_, select
 
 from ..models import Conversation, Message, now_utc
 from .attachments import llm_text
@@ -92,10 +93,15 @@ def _last_message(db, conversation):
         .order_by(Message.created_at.desc()).limit(1))
 
 
+def _visitor_messages(db, conversation):
+    return db.scalar(select(func.count()).select_from(Message).where(
+        Message.conversation_id == conversation.id, Message.kind == "message", Message.role == "user"))
+
+
 async def resume_due(db, *, limit=10):
     """A database deadline survives restarts; a lease prevents competing workers."""
-    from .whatsapp import send_channel_message
-    from .whatsapp_inbound import _reply_with_ai
+    from .whatsapp import mark_send_failed, send_channel_message
+    from .whatsapp_inbound import _reply_with_ai, send_reply_attachments
 
     processed = 0
     for _ in range(limit):
@@ -126,28 +132,38 @@ async def resume_due(db, *, limit=10):
             cancel_phone_pause(conversation)
             db.commit()
             continue
+        received = _visitor_messages(db, conversation)
         conversation.phone_resume_claimed_until = now + timedelta(minutes=5)
         db.commit()
+        result = None
         try:
             result = await _reply_with_ai(db, channel, conversation, llm_text(last), expected_last_message_id=last.id)
             db.refresh(conversation)
-            if result.reply and conversation.mode == "ai" and conversation.phone_pause_until == deadline:
-                external_id = await send_channel_message(db, conversation, result.reply,
-                                                         quoted_external_id=result.quote_external_id)
-                if result.outbound_message_id and external_id:
-                    db.get(Message, result.outbound_message_id).external_message_id = external_id
-                    db.commit()
+            # A reply that comes back with the conversation in human hands is the
+            # agent's farewell: it escalated, and the person still has to read it.
+            if result.mode == "human" or (conversation.mode == "ai" and conversation.phone_pause_until == deadline):
+                if result.reply:
+                    external_id = await send_channel_message(db, conversation, result.reply,
+                                                             quoted_external_id=result.quote_external_id)
+                    if result.outbound_message_id and external_id:
+                        db.get(Message, result.outbound_message_id).external_message_id = external_id
+                        db.commit()
+                await send_reply_attachments(db, conversation, result.attachment_message_ids)
             db.refresh(conversation)
             if conversation.phone_pause_until == deadline:
                 latest = _last_message(db, conversation)
                 conversation.phone_resume_claimed_until = None
-                # A new visitor turn during generation gets another pass.
-                if not latest or latest.role != "user" or latest.id == last.id:
+                # A new visitor turn during generation gets another pass, also
+                # when it was typed before the one being answered.
+                if not latest or latest.role != "user" or _visitor_messages(db, conversation) == received:
                     cancel_phone_pause(conversation)
                 db.commit()
-        except Exception:
+        except Exception as exc:
             db.rollback()
             db.refresh(conversation)
+            if result and result.reply and isinstance(exc, HTTPException):
+                mark_send_failed(db, result.outbound_message_id, exc)
+                db.commit()
             if conversation.phone_pause_until == deadline:
                 cancel_phone_pause(conversation)
                 conversation.mode = "human"

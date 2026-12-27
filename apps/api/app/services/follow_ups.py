@@ -372,6 +372,9 @@ async def _deliver(db: Session, conversation: Conversation, agent: Agent, text: 
     Returns None when the channel refused it: nothing is kept then."""
     message = Message(
         conversation_id=conversation.id, role="assistant", content=text, sender_type="ai", sender_name=agent.name,
+        # Dated before it goes out: whatever the contact writes meanwhile did
+        # not have this message in front, and must not read as answered by it.
+        created_at=now_utc(),
     )
     try:
         if conversation.channel in SOCIAL_PROVIDERS:

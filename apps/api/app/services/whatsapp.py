@@ -41,6 +41,21 @@ async def bridge_command(method: str, path: str, payload: dict | None = None, ti
     return response.json()
 
 
+def mark_send_failed(db: Session, message_id: uuid.UUID | None, exc: HTTPException) -> None:
+    """Show on a stored reply that it did not go out, instead of leaving it
+    looking like any other. ``unknown`` when the request left and no answer
+    came back: the person may have received it, so it must not be repeated
+    without someone looking."""
+    message = db.get(Message, message_id) if message_id else None
+    if not message:
+        return
+    cause = exc.__cause__
+    never_left = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+    no_answer = isinstance(cause, httpx.RequestError) and not isinstance(cause, never_left)
+    message.delivery_status = "unknown" if no_answer else "failed"
+    message.delivery_error = str(exc.detail)[:400]
+
+
 async def send_channel_message(
     db: Session, conversation: Conversation, content: str, *, quoted_external_id: str | None = None
 ) -> str | None:

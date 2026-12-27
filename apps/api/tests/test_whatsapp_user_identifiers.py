@@ -1,6 +1,7 @@
 """Messages with hidden phone numbers must still reach the inbox and get replies."""
 
 import asyncio
+import itertools
 import uuid
 from unittest.mock import AsyncMock
 
@@ -30,7 +31,14 @@ def setup(client, monkeypatch):
     customer, agent, channel = _setup_channel(client)
     completion = AsyncMock(return_value=Completion(text="Welcome!"))
     monkeypatch.setattr(whatsapp_inbound, "run_completion", completion)
-    graph = AsyncMock(return_value=httpx.Response(200, json={"messages": [{"id": "wamid.reply"}]}))
+    # WhatsApp never gives two messages the same id.
+    ids = itertools.chain(["wamid.reply"], (f"wamid.reply-{n}" for n in itertools.count(2)))
+
+    def answer(*args, **kwargs):
+        sends = (kwargs.get("json") or {}).get("type") == "text"
+        return httpx.Response(200, json={"messages": [{"id": next(ids)}]} if sends else {"success": True})
+
+    graph = AsyncMock(side_effect=answer)
     monkeypatch.setattr(whatsapp_cloud, "graph_request", graph)
     monkeypatch.setattr(whatsapp_inbound, "notify_needs_human", AsyncMock())
     with TestingSession() as db:
