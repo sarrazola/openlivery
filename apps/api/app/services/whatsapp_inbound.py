@@ -7,13 +7,14 @@ taken over. The caller is responsible for actually delivering the reply.
 """
 
 import asyncio
+import logging
 import random
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from ..database import new_session
@@ -42,10 +43,18 @@ from .escalation import (
 from .follow_ups import after_agent_reply
 from .resolution import build_resolution_spec, resolution_prompt
 from .media_library import build_media_spec, media_prompt
-from .whatsapp import deliver_reaction, send_channel_media, send_channel_message, signal_channel_read
+from .whatsapp import (
+    deliver_reaction,
+    mark_send_failed,
+    send_channel_media,
+    send_channel_message,
+    signal_channel_read,
+)
 from .whatsapp_format import parse_reply_directives
 from .whatsapp_identity import resolve_peer_contact
 from .social_policy import SOCIAL_PROVIDERS
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -137,6 +146,18 @@ async def resolve_inbound_content(
         return text, (f"{text}\n\n" if text else "") + (transcribed.text or _media_placeholder("audio"))
     except (HTTPException, ValueError):
         return text, text or _media_placeholder(inbound.media_kind)
+
+
+def _place_in_thread(db: Session, conversation: Conversation, occurred_at: datetime) -> datetime:
+    """Where a message goes in the thread: when it was typed, unless the agent
+    answered in the seconds it took to arrive. That answer was written without
+    it, so it goes after; before it, it would read as already answered."""
+    in_thread = (Message.conversation_id == conversation.id, Message.is_historical.is_(False))
+    replied_at = db.scalar(select(func.max(Message.created_at)).where(*in_thread, Message.sender_type == "ai"))
+    if not replied_at or replied_at < occurred_at:
+        return occurred_at
+    newest = db.scalar(select(func.max(Message.created_at)).where(*in_thread))
+    return newest + timedelta(milliseconds=1)
 
 
 async def process_inbound(
@@ -278,6 +299,8 @@ async def process_inbound(
         if not last or inbound.occurred_at > last:
             conversation.social_last_inbound_at = inbound.occurred_at
         conversation.waiting_since = min(conversation.waiting_since, inbound.occurred_at)
+    if inbound.occurred_at and conversation_channel not in SOCIAL_PROVIDERS:
+        visitor_message.created_at = _place_in_thread(db, conversation, inbound.occurred_at)
     db.add(visitor_message)
     if inbound.media_kind and inbound.media_bytes:
         db.flush()
@@ -351,27 +374,45 @@ def _gesture_rules(burst: list[Message]) -> str:
     return rules
 
 
-async def _apply_gestures(
-    db: Session, conversation: Conversation, completion_text: str, burst: list[Message]
-) -> tuple[str, uuid.UUID | None, str | None]:
-    """Execute the reply's leading gesture directives (react/quote) and strip
-    them. Returns ``(clean_text, quoted_message_id, quote_external_id)``."""
+def _read_gestures(completion_text: str, burst: list[Message]) -> tuple[str, str | None, Message | None]:
+    """Strip the reply's leading gesture directives (react/quote). Returns
+    ``(clean_text, emoji, quoted_message)``."""
     clean_text, emoji, quote_index = parse_reply_directives(completion_text)
-    quoted_id: uuid.UUID | None = None
-    quote_external: str | None = None
-    if emoji and burst and burst[-1].external_message_id:
-        target = burst[-1]
-        try:
-            await deliver_reaction(db, conversation, target, emoji)
-            target.reaction = emoji
-        except HTTPException:
-            # A reaction is a gesture, never worth failing the reply over.
-            pass
-    if quote_index and 1 <= quote_index <= len(burst) and burst[quote_index - 1].external_message_id:
-        quoted = burst[quote_index - 1]
-        quoted_id = quoted.id
-        quote_external = quoted.external_message_id
-    return clean_text, quoted_id, quote_external
+    quoted = burst[quote_index - 1] if quote_index and 1 <= quote_index <= len(burst) else None
+    return clean_text, emoji, quoted if quoted and quoted.external_message_id else None
+
+
+async def _react(db: Session, conversation: Conversation, target: Message, emoji: str) -> None:
+    if not target.external_message_id:
+        return
+    try:
+        await deliver_reaction(db, conversation, target, emoji)
+    except Exception as exc:  # noqa: BLE001
+        # A reaction is a gesture, never worth failing the reply over.
+        logger.warning("Reaction for %s was not delivered (%s)", conversation.id, type(exc).__name__)
+        return
+    target.reaction = emoji
+    db.commit()
+
+
+def _missed_a_message(db: Session, conversation: Conversation, history: list[Message], limit: int) -> bool:
+    """Whether the contact wrote something the model did not get to read. By
+    id and not by date: a message typed earlier can arrive later."""
+    if not history:
+        # An agent set to remember nothing reads no message at all.
+        return False
+    unread = select(Message.id).where(
+        Message.conversation_id == conversation.id,
+        Message.kind == "message",
+        Message.role == "user",
+        Message.is_historical.is_(False),
+        Message.id.not_in([item.id for item in history]),
+    )
+    if len(history) >= limit:
+        # What the agent's memory leaves out on purpose is not missed, nor is
+        # a message of that same instant that fell on the other side.
+        unread = unread.where(Message.created_at > history[0].created_at)
+    return db.scalar(unread.limit(1)) is not None
 
 
 async def _signal_read_and_typing(db: Session, conversation: Conversation, message_external_ids: list[str]) -> None:
@@ -510,10 +551,15 @@ async def _reply_with_ai(db: Session, channel, conversation: Conversation, retri
             Message.kind == "message", Message.is_historical.is_(False)).order_by(Message.created_at.desc()).limit(1))
         if (conversation.mode == "human" or conversation.status == "resolved" or not channel.is_enabled
                 or (last_message and last_message.role != "user")
+                or _missed_a_message(db, conversation, history, agent.memory_limit)
                 or (expected_last_message_id and (not last_message or last_message.id != expected_last_message_id))):
             record_usage(db, agent.agency_id, agent.id, agent.provider, agent.model.strip(), completion, conversation=conversation)
             db.commit()
             return InboundResult(accepted=True, conversation_id=conversation.id, mode=conversation.mode)
+        # Decided. Nothing is awaited between the check above and the commit
+        # below, so a message handled here either was seen by that check or
+        # finds this reply stored and goes after it.
+        _keep_sending(conversation.id)
     if conversation.channel in SOCIAL_PROVIDERS:
         from .social_policy import require_reply
         db.refresh(conversation)
@@ -527,12 +573,11 @@ async def _reply_with_ai(db: Session, channel, conversation: Conversation, retri
             record_usage(db, agent.agency_id, agent.id, agent.provider, agent.model.strip(), completion, conversation=conversation)
             db.commit()
             return InboundResult(accepted=True, conversation_id=conversation.id, mode=conversation.mode)
-    quoted_message_id: uuid.UUID | None = None
-    quote_external_id: str | None = None
+    emoji: str | None = None
+    quoted: Message | None = None
     if conversation.channel in ("whatsapp", "whatsapp_cloud"):
-        reply_text, quoted_message_id, quote_external_id = await _apply_gestures(
-            db, conversation, completion.text, burst
-        )
+        reply_text, emoji, quoted = _read_gestures(completion.text, burst)
+    quote_external_id = quoted.external_message_id if quoted else None
 
     outbound = None
     if reply_text:
@@ -546,7 +591,7 @@ async def _reply_with_ai(db: Session, channel, conversation: Conversation, retri
             tool_calls=completion.tool_calls,
             sender_type="ai",
             sender_name=agent.name,
-            quoted_message_id=quoted_message_id,
+            quoted_message_id=quoted.id if quoted else None,
         )
         db.add(outbound)
         if conversation.channel in SOCIAL_PROVIDERS:
@@ -581,6 +626,8 @@ async def _reply_with_ai(db: Session, channel, conversation: Conversation, retri
             conversation, agent, resolution_holder[-1] if resolution_holder else None, replied=outbound is not None
         )
     db.commit()
+    if emoji and burst:
+        await _react(db, conversation, burst[-1], emoji)
     if escalation_holder and conversation.channel not in SOCIAL_PROVIDERS:
         # After the farewell is stored, so the thread reads chronologically:
         # the AI says goodbye, then the hand-over happens.
@@ -624,7 +671,10 @@ async def send_reply_attachments(db: Session, conversation: Conversation, messag
     db.commit()
 
 
+# A conversation's reply while a new message can still restart it, and once it
+# is decided and only has to go out.
 _pending_replies: dict[uuid.UUID, "asyncio.Task[None]"] = {}
+_sending_replies: dict[uuid.UUID, "asyncio.Task[None]"] = {}
 
 
 def reply_delay_seconds(agent: Agent) -> float:
@@ -647,8 +697,10 @@ def schedule_debounced_reply(conversation_id: uuid.UUID, delay: float) -> None:
 
     Every inbound message cancels the previous timer, so the reply fires only
     once the window passes with no new visitor message, answering the whole
-    burst as a single reply built from the stored history. Timers are
-    in-process; a DB re-check when the timer fires keeps a stale one harmless.
+    burst as a single reply built from the stored history. A reply already
+    decided is never cancelled (see ``_keep_sending``): the message that
+    crossed it gets its own window and its own answer. Timers are in-process;
+    a DB re-check when the timer fires keeps a stale one harmless.
     """
     previous = _pending_replies.pop(conversation_id, None)
     if previous is not None and not previous.done():
@@ -657,14 +709,28 @@ def schedule_debounced_reply(conversation_id: uuid.UUID, delay: float) -> None:
     _pending_replies[conversation_id] = task
 
     def _cleanup(finished: "asyncio.Task[None]") -> None:
-        if _pending_replies.get(conversation_id) is finished:
-            _pending_replies.pop(conversation_id, None)
+        for replies in (_pending_replies, _sending_replies):
+            if replies.get(conversation_id) is finished:
+                replies.pop(conversation_id, None)
 
     task.add_done_callback(_cleanup)
 
 
+def _keep_sending(conversation_id: uuid.UUID) -> None:
+    """The running reply is decided: from here a new message must not cancel
+    it, or the customer loses an answer the thread shows as given. A no-op
+    outside the delayed reply."""
+    task = asyncio.current_task()
+    if task is not None and _pending_replies.get(conversation_id) is task:
+        _sending_replies[conversation_id] = _pending_replies.pop(conversation_id)
+
+
 async def _debounced_reply(conversation_id: uuid.UUID, delay: float) -> None:
     await asyncio.sleep(delay)
+    earlier = _sending_replies.get(conversation_id)
+    if earlier is not None:
+        # One reply at a time, in order. Waiting does not cancel it.
+        await asyncio.wait({earlier})
     db = new_session()
     try:
         conversation = db.get(Conversation, conversation_id)
@@ -704,6 +770,8 @@ async def _debounced_reply(conversation_id: uuid.UUID, delay: float) -> None:
             channel.updated_at = now_utc()
             db.commit()
             return
+        # Also for a reply stored by something that replaced the function above.
+        _keep_sending(conversation_id)
         if not result.reply:
             # A tool may have produced a file with no accompanying text.
             await send_reply_attachments(db, conversation, result.attachment_message_ids)
@@ -713,6 +781,7 @@ async def _debounced_reply(conversation_id: uuid.UUID, delay: float) -> None:
                 db, conversation, result.reply, quoted_external_id=result.quote_external_id
             )
         except HTTPException as exc:
+            mark_send_failed(db, result.outbound_message_id, exc)
             channel.last_error = f"The reply could not be sent: {exc.detail}"
             channel.updated_at = now_utc()
             db.commit()

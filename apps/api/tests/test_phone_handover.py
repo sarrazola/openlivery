@@ -5,10 +5,11 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.models import Contact, Conversation, Message, PortalUser, WhatsAppChannel, now_utc
+from app.models import Contact, Conversation, Message, PortalUser, Team, WhatsAppChannel, now_utc
 from app.schemas import WhatsAppOutgoing
 from app.services import phone_handover as handover, whatsapp_inbound as pipeline
 from app.services.ai import Completion
@@ -211,6 +212,64 @@ def test_manual_takeover_during_generation_cancels_delivery(setup):
     with TestingSession() as db:
         row = db.get(Conversation, cid)
         assert row.mode == "human" and row.phone_pause_until is None
+
+
+def test_the_farewell_is_sent_when_the_resumed_agent_escalates(setup):
+    *_, completion, send = setup
+    cid = phone(setup)
+    incoming(setup)
+    expire(cid)
+    with TestingSession() as db:
+        # Escalation is offered once there is a team it can reach.
+        db.add(Team(client_id=db.get(Conversation, cid).client_id, name="Front desk"))
+        db.commit()
+
+    async def escalate(*args, extra_specs, **kwargs):
+        _, is_error = extra_specs[0].handler({"trigger": "human_request", "reason": "asked for a person"})
+        assert not is_error
+        return Completion(text="A person will help you.")
+
+    completion.side_effect = escalate
+    sweep()
+    send.assert_awaited_once()
+    assert send.await_args.args[2] == "A person will help you."
+    with TestingSession() as db:
+        assert db.get(Conversation, cid).mode == "human"
+        farewell = db.scalar(select(Message).where(Message.sender_type == "ai"))
+        assert farewell.external_message_id == "sent-1"
+
+
+def test_a_resumed_reply_that_fails_to_send_is_marked(setup):
+    cid = phone(setup)
+    incoming(setup)
+    expire(cid)
+    setup[4].side_effect = HTTPException(status_code=502, detail="WhatsApp could not complete the operation")
+    sweep()
+    with TestingSession() as db:
+        reply = db.scalar(select(Message).where(Message.sender_type == "ai"))
+        assert (reply.delivery_status, reply.external_message_id) == ("failed", None)
+        assert db.get(Conversation, cid).mode == "human"
+
+
+def test_a_late_message_during_the_resumed_reply_gets_another_pass(setup):
+    *_, completion, send = setup
+    cid = phone(setup)
+    incoming(setup)
+    expire(cid)
+
+    async def crossed(*args, **kwargs):
+        if completion.await_count == 1:
+            with TestingSession() as db:
+                asked = db.scalar(select(Message).where(Message.role == "user"))
+                db.add(Message(conversation_id=cid, role="user", content="And on Sunday?",
+                    external_message_id="customer-0", created_at=asked.created_at - timedelta(milliseconds=1)))
+                db.commit()
+        return Completion(text="Yes, Sunday too.")
+
+    completion.side_effect = crossed
+    sweep()
+    assert completion.await_count == 2
+    send.assert_awaited_once()
 
 
 def test_operator_reply_keeps_manual_control(setup):
